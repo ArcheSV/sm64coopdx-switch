@@ -96,8 +96,10 @@
 
 #if defined(__SWITCH__)
 #include "sm64nx_audio.h"
-#include "sm64nx_gfx.h"
+#include "sm64nx_offline.h"
 #include "sm64nx_platform.h"
+#include "gfx/gfx_opengl.h"
+#include "gfx/gfx_sdl.h"
 #else
 #include <SDL2/SDL.h>
 #endif
@@ -307,12 +309,10 @@ static u32 get_target_refresh_rate(void) {
 
 static void select_graphics_backend(void) {
 #if defined(__SWITCH__)
-    gWindowApi = &gfx_switch_wm_api;
-    gRenderApi = &gfx_switch_renderer_api;
+    gWindowApi = &gfx_sdl;
+    gRenderApi = &gfx_opengl_api;
     gAudioApi = &audio_switch;
-    sm64nx_gfx_renderer_set_deko_probe_enabled(true);
-    sm64nx_gfx_renderer_set_texture_backend_enabled(true);
-    sm64nx_append_log_line("graphics: texture backend enabled");
+    sm64nx_append_log_line("graphics: SDL2/OpenGL ES backend selected");
 
     if (!gAudioApi->init()) {
         gAudioApi = &audio_null;
@@ -406,20 +406,10 @@ void produce_interpolation_frames_and_delay(void) {
         if (!gSkipInterpolationTitleScreen) { patch_interpolations(delta); }
 #if defined(__SWITCH__)
         sm64nx_trace_first_frame_stage(6, "first frame: display list begin");
-        sm64nx_append_log_line("first frame: send display list begin");
 #endif
         send_display_list(gGfxSPTask);
-#if defined(__SWITCH__)
-        sm64nx_append_log_line("first frame: send display list complete");
-#endif
         gfx_end_frame_render();
-#if defined(__SWITCH__)
-        sm64nx_append_log_line("first frame: renderer end complete");
-#endif
         gfx_display_frame();
-#if defined(__SWITCH__)
-        sm64nx_append_log_line("first frame: display complete");
-#endif
 
         // delay if our framerate is capped
         if (shouldDelay) {
@@ -507,6 +497,7 @@ void *audio_thread(UNUSED void *arg) {
 void produce_one_frame(void) {
 #if defined(__SWITCH__)
     sm64nx_trace_first_frame_stage(1, "first frame: game update begin");
+    sm64nx_offline_update();
 #endif
 #if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     CTX_EXTENT(CTX_NETWORK, network_update);

@@ -1,5 +1,7 @@
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 #ifndef _LANGUAGE_C
 # define _LANGUAGE_C
@@ -31,6 +33,10 @@
 #include "gfx_cc.h"
 #include "gfx_rendering_api.h"
 #include "gfx_pc.h"
+
+#if defined(__SWITCH__)
+#include "sm64nx_platform.h"
+#endif
 
 #define TEX_CACHE_STEP 512
 
@@ -70,6 +76,40 @@ static struct GLTexture *opengl_tex[2];
 static int opengl_curtex = 0;
 
 static uint32_t frame_count;
+
+static void gfx_opengl_report_shader_error(const char *stage, GLuint shader, const char *source, size_t source_len) {
+    GLint log_length = 0;
+    glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &log_length);
+
+    size_t buffer_size = log_length > 1 ? (size_t)log_length : 1;
+    char *error_log = calloc(buffer_size, 1);
+    if (error_log != NULL && log_length > 0) {
+        glGetShaderInfoLog(shader, log_length, NULL, error_log);
+    }
+
+    fprintf(stderr, "%s shader compilation failed\n%s\n", stage, error_log != NULL ? error_log : "(compiler log unavailable)");
+
+#if defined(__SWITCH__)
+    char summary[256];
+    snprintf(summary, sizeof(summary), "%s shader compilation failed: %s", stage,
+             error_log != NULL && error_log[0] != '\0' ? error_log : "compiler log unavailable");
+    sm64nx_append_log_line(summary);
+
+    FILE *shader_dump = fopen(SM64NX_LOG_DIR "/failed-shader.glsl", "wb");
+    if (shader_dump != NULL) {
+        fwrite(source, 1, source_len, shader_dump);
+        fclose(shader_dump);
+        sm64nx_append_log_line("failed shader source written to logs/failed-shader.glsl");
+    } else {
+        sm64nx_append_log_line("failed to write logs/failed-shader.glsl");
+    }
+#else
+    (void)source;
+    (void)source_len;
+#endif
+
+    free(error_log);
+}
 
 static bool gfx_opengl_z_is_from_0_to_1(void) {
     return false;
@@ -506,7 +546,7 @@ static struct ShaderProgram *gfx_opengl_create_and_load_new_shader(struct ColorC
 
         // exposure
         append_line(fs_buf, &fs_len, "if (uShaderFlags[4] == 1) {");
-        append_line(fs_buf, &fs_len, "texel.rgb = texel.rgb + (uShaderFlagValues[4] - 2) * texel.rgb + texel.rgb;");
+        append_line(fs_buf, &fs_len, "texel.rgb = texel.rgb + (uShaderFlagValues[4] - 2.0) * texel.rgb + texel.rgb;");
         append_line(fs_buf, &fs_len, "}");
 
         // dithering
@@ -516,7 +556,7 @@ static struct ShaderProgram *gfx_opengl_create_and_load_new_shader(struct ColorC
 
         // posterization
         append_line(fs_buf, &fs_len, "if (uShaderFlags[6] == 1) {");
-        append_line(fs_buf, &fs_len, "int levels = int(max(1.0, uShaderFlagValues[6]));");
+        append_line(fs_buf, &fs_len, "float levels = max(1.0, uShaderFlagValues[6]);");
         append_line(fs_buf, &fs_len, "texel.rgb = floor(texel.rgb * levels) / levels;");
         append_line(fs_buf, &fs_len, "}");
 
@@ -564,13 +604,8 @@ static struct ShaderProgram *gfx_opengl_create_and_load_new_shader(struct ColorC
     glCompileShader(vertex_shader);
     glGetShaderiv(vertex_shader, GL_COMPILE_STATUS, &success);
     if (!success) {
-        GLint max_length = 0;
-        glGetShaderiv(vertex_shader, GL_INFO_LOG_LENGTH, &max_length);
-        char error_log[1024];
-        fprintf(stderr, "Vertex shader compilation failed\n");
-        glGetShaderInfoLog(vertex_shader, max_length, &max_length, &error_log[0]);
-        fprintf(stderr, "%s\n", &error_log[0]);
-        sys_fatal("vertex shader compilation failed (see terminal)");
+        gfx_opengl_report_shader_error("vertex", vertex_shader, vs_buf, vs_len);
+        sys_fatal("vertex shader compilation failed (see runtime log)");
     }
 
     GLuint fragment_shader = glCreateShader(GL_FRAGMENT_SHADER);
@@ -578,13 +613,8 @@ static struct ShaderProgram *gfx_opengl_create_and_load_new_shader(struct ColorC
     glCompileShader(fragment_shader);
     glGetShaderiv(fragment_shader, GL_COMPILE_STATUS, &success);
     if (!success) {
-        GLint max_length = 0;
-        glGetShaderiv(fragment_shader, GL_INFO_LOG_LENGTH, &max_length);
-        char error_log[1024];
-        fprintf(stderr, "Fragment shader compilation failed\n");
-        glGetShaderInfoLog(fragment_shader, max_length, &max_length, &error_log[0]);
-        fprintf(stderr, "%s\n", &error_log[0]);
-        sys_fatal("fragment shader compilation failed (see terminal)");
+        gfx_opengl_report_shader_error("fragment", fragment_shader, fs_buf, fs_len);
+        sys_fatal("fragment shader compilation failed (see runtime log)");
     }
 
     GLuint shader_program = glCreateProgram();
@@ -835,10 +865,12 @@ static void gfx_opengl_init(void) {
 
     glBindBuffer(GL_ARRAY_BUFFER, opengl_vbo);
 
+#ifndef USE_GLES
     if (vmajor >= 3 && !is_es) {
         glGenVertexArrays(1, &opengl_vao);
         glBindVertexArray(opengl_vao);
     }
+#endif
 
     glDepthFunc(GL_LEQUAL);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

@@ -544,8 +544,8 @@ ifeq ($(TARGET_SWITCH),1)
     src/pc/controller/controller_sdl.c \
     src/pc/controller/controller_keyboard.c \
     src/pc/controller/controller_mouse.c \
-    src/pc/gfx/gfx_sdl.c \
-    src/pc/gfx/gfx_opengl.c \
+    ports/switch/platform/source/sm64nx_deko_probe.c \
+    ports/switch/platform/source/sm64nx_gfx.c \
     src/pc/djui/djui_lobby_entry.c \
     src/pc/djui/djui_panel_client_server_settings.c \
     src/pc/djui/djui_panel_dynos.c \
@@ -611,12 +611,9 @@ O_FILES := $(foreach file,$(C_FILES),$(BUILD_DIR)/$(file:.c=.o)) \
            $(foreach file,$(GENERATED_C_FILES),$(file:.c=.o))
 
 ifeq ($(TARGET_SWITCH),1)
-  SWITCH_SHADER_DIR := $(BUILD_DIR)/ports/switch/platform/shaders
-  SWITCH_SHADER_NAMES := color_fsh texture_fsh triangle_vsh vbo_color_vsh vbo_texture_vsh
-  SWITCH_SHADER_FILES := $(addsuffix .dksh,$(addprefix $(SWITCH_SHADER_DIR)/,$(SWITCH_SHADER_NAMES)))
-  SWITCH_SHADER_O_FILES := $(addsuffix .o,$(SWITCH_SHADER_FILES))
-  SWITCH_RUNTIME_O_FILES := $(filter-out $(BUILD_DIR)/ports/switch/platform/source/%.o $(SWITCH_SHADER_O_FILES),$(O_FILES))
-  O_FILES += $(SWITCH_SHADER_O_FILES)
+  # deko3d remains available to the standalone diagnostics. The game uses the
+  # mature SDL2/OpenGL ES renderer, so no DKSH shaders are linked here.
+  SWITCH_RUNTIME_O_FILES := $(filter-out $(BUILD_DIR)/ports/switch/platform/source/%.o,$(O_FILES))
 endif
 
 ULTRA_O_FILES := $(foreach file,$(ULTRA_S_FILES),$(BUILD_DIR)/$(file:.s=.o)) \
@@ -1065,12 +1062,12 @@ ifeq ($(TARGET_SWITCH),1)
   OBJCOPY := $(CROSS)objcopy
   OBJDUMP := $(CROSS)objdump
   SWITCH_LUA_CFLAGS := -I"$(SWITCH_LUA_ROOT)/src"
-  TARGET_CFLAGS := -D_LANGUAGE_C -D__SWITCH__ -DSM64NX_ENABLE_LUA=1 -DSM64NX_ENABLE_MODS=1 -DSM64NX_ENABLE_HMAP=1 -DSM64NX_ENABLE_DJUI=1 -DSM64NX_ENABLE_DJUI_HUD=1 $(EXTRA_CFLAGS)
+  TARGET_CFLAGS := -D_LANGUAGE_C -D__SWITCH__ -DUSE_GLES=1 -DSM64NX_ENABLE_LUA=1 -DSM64NX_ENABLE_MODS=1 -DSM64NX_ENABLE_HMAP=1 -DSM64NX_ENABLE_DJUI=1 -DSM64NX_ENABLE_DJUI_HUD=1 $(EXTRA_CFLAGS)
   CC_CHECK_CFLAGS := -fsyntax-only -std=gnu11 -Wall -Wextra $(SWITCH_LUA_CFLAGS) $(DEF_INC_CFLAGS) $(TARGET_CFLAGS)
   CFLAGS := $(OPT_FLAGS) -std=gnu11 -ffunction-sections -fdata-sections -fPIE -fno-strict-aliasing -fwrapv $(SWITCH_LUA_CFLAGS) $(DEF_INC_CFLAGS) $(TARGET_CFLAGS)
   CXXFLAGS := $(OPT_FLAGS) -std=gnu++17 -ffunction-sections -fdata-sections -fPIE -fno-strict-aliasing -fwrapv $(SWITCH_LUA_CFLAGS) $(DEF_INC_CFLAGS) $(TARGET_CFLAGS) -fno-rtti
   ASFLAGS := -march=armv8-a+crc+crypto $(foreach i,$(INCLUDE_DIRS),-I$(i))
-  LDFLAGS := -specs=$(DEVKITPRO)/libnx/switch.specs -Wl,--gc-sections -Wl,-Map,$(BUILD_DIR)/sm64coopdx-switch.map -L$(DEVKITA64)/aarch64-none-elf/lib/pic -L$(DEVKITPRO)/portlibs/switch/lib -L$(DEVKITPRO)/libnx/lib -L"$(SWITCH_LUA_ROOT)/src" -l:liblua.a -lstdc++ -ldeko3dd -lm -lnx
+  LDFLAGS := -specs=$(DEVKITPRO)/libnx/switch.specs -Wl,--gc-sections -Wl,-Map,$(BUILD_DIR)/sm64coopdx-switch.map -L$(DEVKITA64)/aarch64-none-elf/lib/pic -L$(DEVKITPRO)/portlibs/switch/lib -L$(DEVKITPRO)/libnx/lib -L"$(SWITCH_LUA_ROOT)/src" -l:liblua.a -lSDL2 -lGLESv2 -lEGL -lglapi -ldrm_nouveau -lstdc++ -lm -lnx -lpthread
   ifeq ($(SWITCH_ALLOW_TEXTRELOCS),1)
     LDFLAGS += -Wl,-z,notext
   endif
@@ -1606,23 +1603,6 @@ endif
 $(BUILD_DIR)/$(LD_SCRIPT): $(LD_SCRIPT)
 	$(call print,Preprocessing linker script:,$<,$@)
 	$(V)$(CPP) $(PROF_FLAGS) $(CPPFLAGS) -DBUILD_DIR=$(BUILD_DIR) -MMD -MP -MT $@ -MF $@.d -o $@ $<
-
-ifeq ($(TARGET_SWITCH),1)
-$(SWITCH_SHADER_DIR)/%_vsh.dksh: ports/switch/platform/shaders/%_vsh.glsl
-	@mkdir -p $(dir $@)
-	@uam -s vert -o $@ $<
-
-$(SWITCH_SHADER_DIR)/%_fsh.dksh: ports/switch/platform/shaders/%_fsh.glsl
-	@mkdir -p $(dir $@)
-	@uam -s frag -o $@ $<
-
-$(SWITCH_SHADER_DIR)/%.dksh.o: $(SWITCH_SHADER_DIR)/%.dksh
-	@bin2s -a 8 -H $(SWITCH_SHADER_DIR)/$*_dksh.h $< > $(SWITCH_SHADER_DIR)/$*.dksh.s
-	@$(CC) -x assembler-with-cpp $(ASFLAGS) -c $(SWITCH_SHADER_DIR)/$*.dksh.s -o $@
-	@rm -f $(SWITCH_SHADER_DIR)/$*.dksh.s
-
-$(BUILD_DIR)/ports/switch/platform/source/sm64nx_gfx.o: $(SWITCH_SHADER_O_FILES)
-endif
 
 # Assemble assembly code
 $(BUILD_DIR)/%.o: %.s

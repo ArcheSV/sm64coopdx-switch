@@ -30,8 +30,14 @@
 #include <stdio.h>
 #include <unistd.h>
 
+#if defined(__SWITCH__)
+#include "sm64nx_platform.h"
+extern int appletGetOperationMode(void);
+#endif
+
 #include "gfx_window_manager_api.h"
 #include "gfx_screen_config.h"
+#include "gfx_opengl.h"
 #include "../pc_main.h"
 #include "../configfile.h"
 #include "../cliopts.h"
@@ -116,8 +122,12 @@ static void gfx_sdl_init(const char *window_title) {
 #endif
 
     SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
-    SDL_Init(SDL_INIT_VIDEO);
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+        sys_fatal("SDL video initialization failed: %s", SDL_GetError());
+    }
+#if !defined(__SWITCH__)
     SDL_StartTextInput();
+#endif
 
     if (configWindow.msaa > 0) {
         SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
@@ -138,12 +148,43 @@ static void gfx_sdl_init(const char *window_title) {
     int xpos = (configWindow.x == WAPI_WIN_CENTERPOS) ? SDL_WINDOWPOS_CENTERED : configWindow.x;
     int ypos = (configWindow.y == WAPI_WIN_CENTERPOS) ? SDL_WINDOWPOS_CENTERED : configWindow.y;
 
+#if defined(__SWITCH__)
+    if (configSwitchPerformanceMode) {
+        configWindow.w = 960;
+        configWindow.h = 540;
+    } else if (appletGetOperationMode() == 1) {
+        configWindow.w = 1920;
+        configWindow.h = 1080;
+    } else {
+        configWindow.w = 1280;
+        configWindow.h = 720;
+    }
+    configWindow.fullscreen = false;
+    configWindow.reset = false;
+    xpos = 0;
+    ypos = 0;
+    sm64nx_append_log_line("graphics: creating Switch SDL/GLES window");
+#endif
+
     wnd = SDL_CreateWindow(
         window_title,
         xpos, ypos, configWindow.w, configWindow.h,
-        SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE
+        SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN
+#if !defined(__SWITCH__)
+        | SDL_WINDOW_RESIZABLE
+#endif
     );
+    if (wnd == NULL) {
+        sys_fatal("SDL window creation failed: %s", SDL_GetError());
+    }
     ctx = SDL_GL_CreateContext(wnd);
+    if (ctx == NULL) {
+        sys_fatal("SDL OpenGL ES context creation failed: %s", SDL_GetError());
+    }
+
+#if defined(__SWITCH__)
+    sm64nx_append_log_line("graphics: Switch SDL/GLES context ready");
+#endif
 
     gfx_sdl_set_vsync(configWindow.vsync);
 
@@ -152,7 +193,9 @@ static void gfx_sdl_init(const char *window_title) {
         SDL_ShowCursor(SDL_DISABLE);
     }
 
+#if !defined(__SWITCH__)
     controller_bind_init();
+#endif
 }
 
 bool gfx_sdl_check_opengl_compatibility(void) {
@@ -210,12 +253,20 @@ static void gfx_sdl_onkeydown(int scancode) {
     }
 
     if (kb_key_down)
+#if defined(__SWITCH__)
+        kb_key_down(scancode);
+#else
         kb_key_down(translate_sdl_scancode(scancode));
+#endif
 }
 
 static void gfx_sdl_onkeyup(int scancode) {
     if (kb_key_up)
+#if defined(__SWITCH__)
+        kb_key_up(scancode);
+#else
         kb_key_up(translate_sdl_scancode(scancode));
+#endif
 }
 
 static void gfx_sdl_onscroll(float x, float y) {
@@ -247,10 +298,14 @@ static void gfx_sdl_handle_events(void) {
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
             case SDL_TEXTINPUT:
-                kb_text_input(event.text.text);
+                if (kb_text_input != NULL) {
+                    kb_text_input(event.text.text);
+                }
                 break;
             case SDL_TEXTEDITING: //IME composition
-                kb_text_editing(event.edit.text,event.edit.start);
+                if (kb_text_editing != NULL) {
+                    kb_text_editing(event.edit.text,event.edit.start);
+                }
                 break;
             case SDL_KEYDOWN:
                 gfx_sdl_onkeydown(event.key.keysym.scancode);

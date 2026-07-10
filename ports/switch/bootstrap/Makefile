@@ -45,7 +45,7 @@ export VPATH     := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
 export DEPSDIR   := $(CURDIR)/$(BUILD)
 
 CFILES           := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
-CPPFILES         := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
+CPPFILES         := $(filter-out sm64nx_dynos_compat.cpp,$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp))))
 SFILES           := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 BINFILES         := $(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
 SHADERFILES      := $(foreach dir,$(SHADERS),$(notdir $(wildcard $(dir)/*.glsl)))
