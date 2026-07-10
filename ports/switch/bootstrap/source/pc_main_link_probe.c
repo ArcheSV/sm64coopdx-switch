@@ -18,6 +18,8 @@ Sm64NxPcStartupProbeStatus sm64nx_pc_main_pre_rom_probe(void) {
     status.fs_init_ok = fs_init(sys_user_path());
     configfile_load();
     status.config_load_ok = fs_sys_file_exists(fs_get_write_path(configfile_name()));
+    legacy_folder_handler();
+    status.legacy_folder_ok = true;
 
     select_graphics_backend();
     status.window_api_ok = gWindowApi == &gfx_switch_wm_api;
