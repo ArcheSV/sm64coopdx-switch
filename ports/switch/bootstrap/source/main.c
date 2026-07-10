@@ -12,6 +12,7 @@
 #include "pc_main_link_probe.h"
 #include "sm64nx_audio.h"
 #include "sm64nx_controller.h"
+#include "sm64nx_deko_probe.h"
 #include "sm64nx_gfx.h"
 #include "sm64nx_platform.h"
 
@@ -109,6 +110,20 @@ static void print_runtime_probe_status(const Sm64NxAudioProbeStatus* audio_statu
            audio_status->pcm_format);
 }
 
+static void print_deko_probe_status(const Sm64NxDekoProbeStatus* status) {
+    printf("Switch deko3d probe:\n");
+    printf("  deko device:    %s\n", status->device_ok ? "ok" : "fail");
+    printf("  framebuffer:    %s\n", status->framebuffer_mem_ok ? "ok" : "fail");
+    printf("  swapchain:      %s\n", status->swapchain_ok ? "ok" : "fail");
+    printf("  command memory: %s\n", status->command_mem_ok ? "ok" : "fail");
+    printf("  command buffer: %s\n", status->command_buffer_ok ? "ok" : "fail");
+    printf("  command lists:  %s\n", status->command_lists_ok ? "ok" : "fail");
+    printf("  queue:          %s\n", status->queue_ok ? "ok" : "fail");
+    printf("  acquire image:  %s (%d)\n", status->acquire_ok ? "ok" : "fail", status->acquired_slot);
+    printf("  clear present:  %s\n", status->clear_present_ok ? "ok" : "fail");
+    printf("  shutdown:       %s\n\n", status->shutdown_ok ? "ok" : "fail");
+}
+
 static void print_live_controller_state(const Sm64NxControllerSnapshot* controller_status, bool last_audio_replay_ok) {
     printf("\x1b[30;1HLive input:");
     printf("\x1b[31;1H  n64=0x%04x left=%4d,%4d right=%4d,%4d       ",
@@ -124,6 +139,8 @@ static void print_live_controller_state(const Sm64NxControllerSnapshot* controll
 int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
+
+    const Sm64NxDekoProbeStatus deko_status = sm64nx_deko_probe_clear();
 
     consoleInit(NULL);
 
@@ -145,6 +162,7 @@ int main(int argc, char* argv[]) {
     const uint32_t raw_key = controller_get_raw_key();
     const Sm64NxAudioProbeStatus audio_status = sm64nx_audio_probe_play_tone(440);
     print_runtime_probe_status(&audio_status, &controller_status, &startup_status, raw_key);
+    print_deko_probe_status(&deko_status);
 
     printf("Expected: pre-ROM startup ok, fs all ok, audio ok.\n");
     printf("Press A to replay the audio tone. Press + to exit.\n");
