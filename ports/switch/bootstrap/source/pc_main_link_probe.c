@@ -51,6 +51,14 @@ Sm64NxPcStartupProbeStatus sm64nx_pc_main_pre_rom_probe(void) {
         sMainLoopProbeCount = 0;
         gWindowApi->main_loop(sm64nx_main_loop_probe_iter);
         status.main_loop_once_ok = sMainLoopProbeCount == 1;
+
+        gfx_start_frame();
+        u32 width = 0;
+        u32 height = 0;
+        gfx_get_dimensions(&width, &height);
+        gfx_display_frame();
+        status.gfx_dimensions_ok = width > 0 && height > 0;
+        status.gfx_frame_ok = status.gfx_dimensions_ok;
     }
 
     return status;
