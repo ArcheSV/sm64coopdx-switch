@@ -80,6 +80,7 @@ static void print_runtime_probe_status(const Sm64NxAudioProbeStatus* audio_statu
     printf("  pc_main object: %s\n", startup_status->link_ok ? "linked" : "unexpected state");
     printf("  cli parse:      %s\n", startup_status->cli_parse_ok ? "ok" : "fail");
     printf("  fs init:        %s\n", startup_status->fs_init_ok ? "ok" : "fail");
+    printf("  config load:    %s\n", startup_status->config_load_ok ? "ok" : "fail");
     printf("  backend select: %s\n", startup_status->backend_select_ok ? "ok" : "fail");
     printf("  window api:     %s\n", startup_status->window_api_ok ? "Switch" : "unexpected");
     printf("  renderer api:   %s\n", startup_status->render_api_ok ? "Switch" : "unexpected");
