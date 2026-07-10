@@ -12,8 +12,12 @@ typedef struct Sm64NxDekoProbeStatus {
     bool queue_ok;
     bool acquire_ok;
     bool clear_present_ok;
+    bool multi_present_ok;
+    bool visible_sequence_ok;
     bool shutdown_ok;
     int acquired_slot;
+    int present_count;
+    int visible_frame_count;
 } Sm64NxDekoProbeStatus;
 
 Sm64NxDekoProbeStatus sm64nx_deko_probe_clear(void);

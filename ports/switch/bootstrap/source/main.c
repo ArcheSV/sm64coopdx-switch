@@ -16,6 +16,10 @@
 #include "sm64nx_gfx.h"
 #include "sm64nx_platform.h"
 
+#define BOOTSTRAP_STATUS_REPORT_PATH SM64NX_ROOT_PATH "/bootstrap-status.txt"
+#define BOOTSTRAP_STATUS_REPORT_LOG_PATH SM64NX_LOG_DIR "/bootstrap-status.txt"
+#define BOOTSTRAP_STATUS_REPORT_PATH_SIZE 256
+
 extern struct AudioAPI* gAudioApi;
 extern struct GfxWindowManagerAPI* gWindowApi;
 extern struct GfxRenderingAPI* gRenderApi;
@@ -121,18 +125,128 @@ static void print_deko_probe_status(const Sm64NxDekoProbeStatus* status) {
     printf("  queue:          %s\n", status->queue_ok ? "ok" : "fail");
     printf("  acquire image:  %s (%d)\n", status->acquire_ok ? "ok" : "fail", status->acquired_slot);
     printf("  clear present:  %s\n", status->clear_present_ok ? "ok" : "fail");
+    printf("  multi present:  %s (%d)\n", status->multi_present_ok ? "ok" : "fail", status->present_count);
+    printf("  visible frames: %s (%d)\n", status->visible_sequence_ok ? "ok" : "fail", status->visible_frame_count);
     printf("  shutdown:       %s\n\n", status->shutdown_ok ? "ok" : "fail");
 }
 
+static bool fs_probe_all_ok(const BootstrapFsProbe* status) {
+    return status->init_ok && status->write_ok && status->open_ok && status->read_ok && status->content_ok;
+}
+
+static bool startup_probe_all_ok(const Sm64NxPcStartupProbeStatus* status) {
+    return status->link_ok && status->cli_parse_ok && status->fs_init_ok && status->config_load_ok &&
+           status->legacy_folder_ok && status->backend_select_ok && status->window_api_ok && status->render_api_ok &&
+           status->audio_api_ok && status->audio_init_ok && status->gfx_init_ok && status->rom_handler_ran_ok &&
+           status->rom_handler_no_rom_ok && status->rom_setup_text_ok && status->main_loop_once_ok &&
+           status->gfx_frame_ok && status->gfx_dimensions_ok;
+}
+
+static bool deko_probe_all_ok(const Sm64NxDekoProbeStatus* status) {
+    return status->device_ok && status->framebuffer_mem_ok && status->swapchain_ok && status->command_mem_ok &&
+           status->command_buffer_ok && status->command_lists_ok && status->queue_ok && status->acquire_ok &&
+           status->clear_present_ok && status->multi_present_ok && status->visible_sequence_ok && status->shutdown_ok;
+}
+
+static bool renderer_lifecycle_probe_all_ok(const Sm64NxGfxRendererLifecycleProbeStatus* status) {
+    return status->init_ok && status->start_frame_ok && status->finish_render_ok && status->solid_triangle_ok &&
+           status->shutdown_ok && !status->queue_error && status->presented_frames == 1;
+}
+
+static bool audio_probe_all_ok(const Sm64NxAudioProbeStatus* status) {
+    return status->init_ok && status->play_ok;
+}
+
+static bool write_bootstrap_status_report_file(const char* report_path,
+                                               const BootstrapFsProbe* fs_status,
+                                               const Sm64NxPcStartupProbeStatus* startup_status,
+                                               const Sm64NxDekoProbeStatus* deko_status,
+                                               const Sm64NxGfxRendererLifecycleProbeStatus* renderer_status,
+                                               const Sm64NxAudioProbeStatus* audio_status,
+                                               const Sm64NxControllerSnapshot* controller_status,
+                                               uint32_t raw_key) {
+    FILE* out = fopen(report_path, "w");
+    if (out == NULL) {
+        return false;
+    }
+
+    fprintf(out, "SM64CoopDX Switch bootstrap status\n");
+    fprintf(out, "report path: %s\n", report_path);
+    fprintf(out, "fs: %s\n", fs_probe_all_ok(fs_status) ? "ok" : "fail");
+    fprintf(out, "startup: %s\n", startup_probe_all_ok(startup_status) ? "ok" : "fail");
+    fprintf(out, "deko3d: %s\n", deko_probe_all_ok(deko_status) ? "ok" : "fail");
+    fprintf(out, "renderer lifecycle: %s\n", renderer_lifecycle_probe_all_ok(renderer_status) ? "ok" : "fail");
+    fprintf(out, "audio: %s\n", audio_probe_all_ok(audio_status) ? "ok" : "fail");
+    fprintf(out, "input connected: %s\n", controller_status->connected ? "yes" : "no");
+    fprintf(out, "raw key: 0x%08x\n", raw_key);
+    fprintf(out, "deko acquired slot: %d\n", deko_status->acquired_slot);
+    fprintf(out, "deko present count: %d\n", deko_status->present_count);
+    fprintf(out, "deko visible frame count: %d\n", deko_status->visible_frame_count);
+    fprintf(out, "deko visible sequence: %s\n", deko_status->visible_sequence_ok ? "ok" : "fail");
+    fprintf(out, "renderer acquired slot: %d\n", renderer_status->acquired_slot);
+    fprintf(out, "renderer presented frames: %d\n", renderer_status->presented_frames);
+    fprintf(out, "renderer solid triangle: %s\n", renderer_status->solid_triangle_ok ? "ok" : "fail");
+    fprintf(out, "renderer queue error: %s\n", renderer_status->queue_error ? "yes" : "no");
+    fclose(out);
+    return true;
+}
+
+static bool write_bootstrap_status_report(const BootstrapFsProbe* fs_status,
+                                          const Sm64NxPcStartupProbeStatus* startup_status,
+                                          const Sm64NxDekoProbeStatus* deko_status,
+                                          const Sm64NxGfxRendererLifecycleProbeStatus* renderer_status,
+                                          const Sm64NxAudioProbeStatus* audio_status,
+                                          const Sm64NxControllerSnapshot* controller_status,
+                                          uint32_t raw_key,
+                                          char* written_path,
+                                          size_t written_path_size) {
+    const char* report_paths[] = {
+        BOOTSTRAP_STATUS_REPORT_PATH,
+        BOOTSTRAP_STATUS_REPORT_LOG_PATH,
+        fs_get_write_path("bootstrap-status.txt"),
+    };
+
+    for (size_t i = 0; i < sizeof(report_paths) / sizeof(report_paths[0]); i++) {
+        const char* report_path = report_paths[i];
+        if (report_path == NULL || report_path[0] == '\0') {
+            continue;
+        }
+
+        if (write_bootstrap_status_report_file(report_path, fs_status, startup_status, deko_status,
+                                               renderer_status, audio_status, controller_status, raw_key)) {
+            snprintf(written_path, written_path_size, "%s", report_path);
+            return true;
+        }
+    }
+
+    snprintf(written_path, written_path_size, "%s", BOOTSTRAP_STATUS_REPORT_PATH);
+    return false;
+}
+
+static void print_compact_summary(const BootstrapFsProbe* fs_status,
+                                  const Sm64NxPcStartupProbeStatus* startup_status,
+                                  const Sm64NxDekoProbeStatus* deko_status,
+                                  const Sm64NxGfxRendererLifecycleProbeStatus* renderer_status,
+                                  const Sm64NxAudioProbeStatus* audio_status,
+                                  bool report_ok) {
+    printf("Summary: fs:%s startup:%s deko:%s gfxapi:%s audio:%s report:%s\n",
+           fs_probe_all_ok(fs_status) ? "ok" : "fail",
+           startup_probe_all_ok(startup_status) ? "ok" : "fail",
+           deko_probe_all_ok(deko_status) ? "ok" : "fail",
+           renderer_lifecycle_probe_all_ok(renderer_status) ? "ok" : "fail",
+           audio_probe_all_ok(audio_status) ? "ok" : "fail",
+           report_ok ? "ok" : "fail");
+}
+
 static void print_live_controller_state(const Sm64NxControllerSnapshot* controller_status, bool last_audio_replay_ok) {
-    printf("\x1b[30;1HLive input:");
-    printf("\x1b[31;1H  n64=0x%04x left=%4d,%4d right=%4d,%4d       ",
+    printf("\x1b[12;1HLive input:");
+    printf("\x1b[13;1H  n64=0x%04x left=%4d,%4d right=%4d,%4d       ",
            controller_status->n64_buttons,
            controller_status->stick_x,
            controller_status->stick_y,
            controller_status->ext_stick_x,
            controller_status->ext_stick_y);
-    printf("\x1b[32;1H  A plays tone: %s                         ",
+    printf("\x1b[14;1H  A plays tone: %s                         ",
            last_audio_replay_ok ? "last ok" : "not played/fail");
 }
 
@@ -141,6 +255,7 @@ int main(int argc, char* argv[]) {
     (void)argv;
 
     const Sm64NxDekoProbeStatus deko_status = sm64nx_deko_probe_clear();
+    const Sm64NxGfxRendererLifecycleProbeStatus renderer_lifecycle_status = sm64nx_gfx_renderer_lifecycle_probe();
 
     consoleInit(NULL);
 
@@ -155,17 +270,44 @@ int main(int argc, char* argv[]) {
     printf("Filesystem root: %s\n\n", sm64nx_user_path());
 
     const BootstrapFsProbe fs_probe = run_fs_probe(startup_status.fs_init_ok);
-    print_fs_probe_status(&fs_probe);
 
     sm64nx_controller_update();
     const Sm64NxControllerSnapshot controller_status = sm64nx_controller_snapshot();
     const uint32_t raw_key = controller_get_raw_key();
     const Sm64NxAudioProbeStatus audio_status = sm64nx_audio_probe_play_tone(440);
-    print_runtime_probe_status(&audio_status, &controller_status, &startup_status, raw_key);
-    print_deko_probe_status(&deko_status);
+    char report_path[BOOTSTRAP_STATUS_REPORT_PATH_SIZE] = BOOTSTRAP_STATUS_REPORT_PATH;
+    const bool report_ok = write_bootstrap_status_report(&fs_probe, &startup_status, &deko_status,
+                                                         &renderer_lifecycle_status, &audio_status,
+                                                         &controller_status, raw_key,
+                                                         report_path, sizeof(report_path));
 
-    printf("Expected: pre-ROM startup ok, fs all ok, audio ok.\n");
+    const bool show_details = false;
+    if (show_details) {
+        print_fs_probe_status(&fs_probe);
+        print_runtime_probe_status(&audio_status, &controller_status, &startup_status, raw_key);
+        print_deko_probe_status(&deko_status);
+    }
+
+    consoleClear();
+    printf("\x1b[1;1H");
+    printf("SM64CoopDX Switch bootstrap\n");
+    print_compact_summary(&fs_probe, &startup_status, &deko_status, &renderer_lifecycle_status,
+                          &audio_status, report_ok);
+    printf("Deko visible: %d frames, last slot %d\n", deko_status.visible_frame_count, deko_status.acquired_slot);
+    printf("Gfx API: init %s, frame %s, tri %s, present %d\n",
+           renderer_lifecycle_status.init_ok ? "ok" : "fail",
+           renderer_lifecycle_status.start_frame_ok && renderer_lifecycle_status.finish_render_ok ? "ok" : "fail",
+           renderer_lifecycle_status.solid_triangle_ok ? "ok" : "fail",
+           renderer_lifecycle_status.presented_frames);
+    printf("Renderer: %s | Input: %s | Raw key: 0x%08x\n",
+           gRenderApi->get_name(),
+           controller_status.connected ? "connected" : "not connected",
+           raw_key);
+    printf("Report: %s\n", report_ok ? "ok" : "fail");
+    printf("Path: %s\n", report_path);
+    printf("Expected: all ok, no ROM/assets used.\n");
     printf("Press A to replay the audio tone. Press + to exit.\n");
+    consoleUpdate(NULL);
 
     bool last_audio_replay_ok = audio_status.play_ok;
     while (appletMainLoop()) {

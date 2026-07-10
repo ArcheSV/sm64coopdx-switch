@@ -9,6 +9,8 @@
 #define SM64NX_DEKO_FB_WIDTH 1280
 #define SM64NX_DEKO_FB_HEIGHT 720
 #define SM64NX_DEKO_CMDMEM_SIZE (16 * 1024)
+#define SM64NX_DEKO_VISIBLE_FRAME_COUNT 6
+#define SM64NX_DEKO_VISIBLE_FRAME_NS 300000000LL
 
 static uint32_t sm64nx_align_u32(uint64_t value, uint32_t alignment) {
     const uint64_t aligned = (value + alignment - 1) & ~(uint64_t)(alignment - 1);
@@ -26,7 +28,7 @@ Sm64NxDekoProbeStatus sm64nx_deko_probe_clear(void) {
     DkMemBlock command_mem = NULL;
     DkCmdBuf command_buffer = NULL;
     DkCmdList bind_framebuffer_cmds[SM64NX_DEKO_FB_NUM] = { 0 };
-    DkCmdList clear_cmd = 0;
+    DkCmdList clear_cmds[SM64NX_DEKO_VISIBLE_FRAME_COUNT] = { 0 };
     DkQueue queue = NULL;
 
     DkDeviceMaker device_maker;
@@ -100,14 +102,29 @@ Sm64NxDekoProbeStatus sm64nx_deko_probe_clear(void) {
 
     const DkViewport viewport = { 0.0f, 0.0f, (float)SM64NX_DEKO_FB_WIDTH, (float)SM64NX_DEKO_FB_HEIGHT, 0.0f, 1.0f };
     const DkScissor scissor = { 0, 0, SM64NX_DEKO_FB_WIDTH, SM64NX_DEKO_FB_HEIGHT };
-    dkCmdBufSetViewports(command_buffer, 0, &viewport, 1);
-    dkCmdBufSetScissors(command_buffer, 0, &scissor, 1);
-    dkCmdBufClearColorFloat(command_buffer, 0, DkColorMask_RGBA, 0.03f, 0.09f, 0.18f, 1.0f);
-    clear_cmd = dkCmdBufFinishList(command_buffer);
+    const float clear_colors[SM64NX_DEKO_VISIBLE_FRAME_COUNT][3] = {
+        { 0.85f, 0.05f, 0.05f },
+        { 0.05f, 0.55f, 0.12f },
+        { 0.05f, 0.15f, 0.85f },
+        { 0.85f, 0.05f, 0.05f },
+        { 0.05f, 0.55f, 0.12f },
+        { 0.05f, 0.15f, 0.85f },
+    };
 
-    status.command_lists_ok = clear_cmd != 0;
+    for (unsigned int i = 0; i < SM64NX_DEKO_VISIBLE_FRAME_COUNT; i++) {
+        dkCmdBufSetViewports(command_buffer, 0, &viewport, 1);
+        dkCmdBufSetScissors(command_buffer, 0, &scissor, 1);
+        dkCmdBufClearColorFloat(command_buffer, 0, DkColorMask_RGBA,
+                                clear_colors[i][0], clear_colors[i][1], clear_colors[i][2], 1.0f);
+        clear_cmds[i] = dkCmdBufFinishList(command_buffer);
+    }
+
+    status.command_lists_ok = true;
     for (unsigned int i = 0; i < SM64NX_DEKO_FB_NUM; i++) {
         status.command_lists_ok = status.command_lists_ok && bind_framebuffer_cmds[i] != 0;
+    }
+    for (unsigned int i = 0; i < SM64NX_DEKO_VISIBLE_FRAME_COUNT; i++) {
+        status.command_lists_ok = status.command_lists_ok && clear_cmds[i] != 0;
     }
     if (!status.command_lists_ok) {
         goto cleanup;
@@ -122,17 +139,28 @@ Sm64NxDekoProbeStatus sm64nx_deko_probe_clear(void) {
         goto cleanup;
     }
 
-    status.acquired_slot = dkQueueAcquireImage(queue, swapchain);
-    status.acquire_ok = status.acquired_slot >= 0 && status.acquired_slot < SM64NX_DEKO_FB_NUM;
-    if (!status.acquire_ok) {
-        goto cleanup;
+    for (int frame = 0; frame < SM64NX_DEKO_VISIBLE_FRAME_COUNT; frame++) {
+        status.acquired_slot = dkQueueAcquireImage(queue, swapchain);
+        status.acquire_ok = status.acquired_slot >= 0 && status.acquired_slot < SM64NX_DEKO_FB_NUM;
+        if (!status.acquire_ok) {
+            goto cleanup;
+        }
+
+        dkQueueSubmitCommands(queue, bind_framebuffer_cmds[status.acquired_slot]);
+        dkQueueSubmitCommands(queue, clear_cmds[frame]);
+        dkQueuePresentImage(queue, swapchain, status.acquired_slot);
+        dkQueueWaitIdle(queue);
+        if (dkQueueIsInErrorState(queue)) {
+            goto cleanup;
+        }
+        status.present_count++;
+        status.visible_frame_count++;
+        svcSleepThread(SM64NX_DEKO_VISIBLE_FRAME_NS);
     }
 
-    dkQueueSubmitCommands(queue, bind_framebuffer_cmds[status.acquired_slot]);
-    dkQueueSubmitCommands(queue, clear_cmd);
-    dkQueuePresentImage(queue, swapchain, status.acquired_slot);
-    dkQueueWaitIdle(queue);
-    status.clear_present_ok = !dkQueueIsInErrorState(queue);
+    status.clear_present_ok = status.present_count > 0;
+    status.multi_present_ok = status.present_count >= 3;
+    status.visible_sequence_ok = status.visible_frame_count == SM64NX_DEKO_VISIBLE_FRAME_COUNT;
 
 cleanup:
     if (queue != NULL) {

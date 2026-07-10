@@ -13,6 +13,7 @@ TARGET      := sm64coopdx-switch
 BUILD       := build
 SOURCES     := source platform/source sm64coopdx/src/pc/fs
 DATA        := data
+SHADERS     := platform/shaders
 INCLUDES    := include platform/include sm64coopdx/include sm64coopdx/src
 
 APP_TITLE   := SM64CoopDX Switch Smoke
@@ -38,7 +39,8 @@ export OUTPUT    := $(CURDIR)/$(TARGET)
 export TOPDIR    := $(CURDIR)
 
 export VPATH     := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
-                    $(foreach dir,$(DATA),$(CURDIR)/$(dir))
+                    $(foreach dir,$(DATA),$(CURDIR)/$(dir)) \
+                    $(foreach dir,$(SHADERS),$(CURDIR)/$(dir))
 
 export DEPSDIR   := $(CURDIR)/$(BUILD)
 
@@ -46,6 +48,10 @@ CFILES           := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
 CPPFILES         := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 SFILES           := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 BINFILES         := $(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
+SHADERFILES      := $(foreach dir,$(SHADERS),$(notdir $(wildcard $(dir)/*.glsl)))
+SHADERBINS       := $(SHADERFILES:.glsl=.dksh)
+BINFILES         += $(SHADERBINS)
+SHADEROUTPUTS    := $(addprefix data/,$(SHADERBINS))
 
 ifeq ($(strip $(CPPFILES)),)
 export LD        := $(CC)
@@ -80,11 +86,22 @@ export NROFLAGS += --nacp=$(CURDIR)/$(TARGET).nacp
 
 .PHONY: $(BUILD) clean all
 
-all: $(BUILD)
+all: $(SHADEROUTPUTS) $(BUILD)
 
 $(BUILD):
 	@[ -d $@ ] || mkdir -p $@
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
+
+data:
+	@[ -d $@ ] || mkdir -p $@
+
+data/%_vsh.dksh: %_vsh.glsl | data
+	@echo {vert} $(notdir $<)
+	@uam -s vert -o $@ $<
+
+data/%_fsh.dksh: %_fsh.glsl | data
+	@echo {frag} $(notdir $<)
+	@uam -s frag -o $@ $<
 
 clean:
 	@echo clean ...
@@ -105,6 +122,10 @@ $(OUTPUT).elf: $(OFILES)
 $(OFILES_SRC): $(HFILES_BIN)
 
 %.bin.o	%_bin.h : %.bin
+	@echo $(notdir $<)
+	@$(bin2o)
+
+%.dksh.o %_dksh.h : %.dksh
 	@echo $(notdir $<)
 	@$(bin2o)
 

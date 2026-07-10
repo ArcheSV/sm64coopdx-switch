@@ -3,10 +3,242 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
+#include <deko3d.h>
 #include <switch.h>
 
+#include "color_fsh_dksh.h"
 #include "sm64nx_platform.h"
+#include "triangle_vsh_dksh.h"
+
+#define SM64NX_GFX_DEKO_FB_NUM 2
+#define SM64NX_GFX_DEKO_FB_WIDTH 1280
+#define SM64NX_GFX_DEKO_FB_HEIGHT 720
+#define SM64NX_GFX_DEKO_CODEMEM_SIZE (64 * 1024)
+#define SM64NX_GFX_DEKO_CMDMEM_SIZE (16 * 1024)
+#define SM64NX_GFX_DEKO_TRIANGLE_HOLD_NS 500000000LL
+
+typedef struct Sm64NxGfxDekoRendererState {
+    bool initialized;
+    bool frame_active;
+    bool had_error;
+    bool solid_triangle_ready;
+    int acquired_slot;
+    int presented_frames;
+    DkDevice device;
+    DkMemBlock framebuffer_mem;
+    DkImage framebuffers[SM64NX_GFX_DEKO_FB_NUM];
+    DkSwapchain swapchain;
+    DkMemBlock code_mem;
+    uint32_t code_mem_offset;
+    DkShader vertex_shader;
+    DkShader fragment_shader;
+    DkMemBlock command_mem;
+    DkCmdBuf command_buffer;
+    DkCmdList bind_framebuffer_cmds[SM64NX_GFX_DEKO_FB_NUM];
+    DkCmdList render_cmd;
+    DkQueue queue;
+} Sm64NxGfxDekoRendererState;
+
+static bool sDekoRendererEnabled = false;
+static Sm64NxGfxDekoRendererState sDekoRenderer;
+
+static uint32_t sm64nx_gfx_align_u32(uint64_t value, uint32_t alignment) {
+    const uint64_t aligned = (value + alignment - 1) & ~(uint64_t)(alignment - 1);
+    return (uint32_t)aligned;
+}
+
+static void sm64nx_gfx_deko_destroy(bool preserve_error) {
+    const bool had_error = sDekoRenderer.had_error;
+
+    if (sDekoRenderer.queue != NULL) {
+        dkQueueWaitIdle(sDekoRenderer.queue);
+        dkQueueDestroy(sDekoRenderer.queue);
+    }
+    if (sDekoRenderer.command_buffer != NULL) {
+        dkCmdBufDestroy(sDekoRenderer.command_buffer);
+    }
+    if (sDekoRenderer.command_mem != NULL) {
+        dkMemBlockDestroy(sDekoRenderer.command_mem);
+    }
+    if (sDekoRenderer.code_mem != NULL) {
+        dkMemBlockDestroy(sDekoRenderer.code_mem);
+    }
+    if (sDekoRenderer.swapchain != NULL) {
+        dkSwapchainDestroy(sDekoRenderer.swapchain);
+    }
+    if (sDekoRenderer.framebuffer_mem != NULL) {
+        dkMemBlockDestroy(sDekoRenderer.framebuffer_mem);
+    }
+    if (sDekoRenderer.device != NULL) {
+        dkDeviceDestroy(sDekoRenderer.device);
+    }
+
+    memset(&sDekoRenderer, 0, sizeof(sDekoRenderer));
+    sDekoRenderer.acquired_slot = -1;
+    if (preserve_error) {
+        sDekoRenderer.had_error = had_error;
+    }
+}
+
+static void sm64nx_gfx_deko_mark_error(void) {
+    sDekoRenderer.had_error = true;
+    sm64nx_gfx_deko_destroy(true);
+}
+
+static bool sm64nx_gfx_deko_load_shader(DkShader* shader, const void* shader_data, uint32_t shader_size) {
+    if (shader_data == NULL || shader_size == 0) {
+        return false;
+    }
+
+    const uint32_t code_offset = sDekoRenderer.code_mem_offset;
+    const uint32_t aligned_size = sm64nx_gfx_align_u32(shader_size, DK_SHADER_CODE_ALIGNMENT);
+    if (code_offset + aligned_size > SM64NX_GFX_DEKO_CODEMEM_SIZE) {
+        return false;
+    }
+
+    memcpy((uint8_t*)dkMemBlockGetCpuAddr(sDekoRenderer.code_mem) + code_offset, shader_data, shader_size);
+    sDekoRenderer.code_mem_offset += aligned_size;
+
+    DkShaderMaker shader_maker;
+    dkShaderMakerDefaults(&shader_maker, sDekoRenderer.code_mem, code_offset);
+    dkShaderInitialize(shader, &shader_maker);
+    return true;
+}
+
+static void sm64nx_gfx_deko_init(void) {
+    memset(&sDekoRenderer, 0, sizeof(sDekoRenderer));
+    sDekoRenderer.acquired_slot = -1;
+
+    DkDeviceMaker device_maker;
+    dkDeviceMakerDefaults(&device_maker);
+    sDekoRenderer.device = dkDeviceCreate(&device_maker);
+    if (sDekoRenderer.device == NULL) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    DkImageLayoutMaker image_layout_maker;
+    dkImageLayoutMakerDefaults(&image_layout_maker, sDekoRenderer.device);
+    image_layout_maker.flags = DkImageFlags_UsageRender | DkImageFlags_UsagePresent | DkImageFlags_HwCompression;
+    image_layout_maker.format = DkImageFormat_RGBA8_Unorm;
+    image_layout_maker.dimensions[0] = SM64NX_GFX_DEKO_FB_WIDTH;
+    image_layout_maker.dimensions[1] = SM64NX_GFX_DEKO_FB_HEIGHT;
+
+    DkImageLayout framebuffer_layout;
+    dkImageLayoutInitialize(&framebuffer_layout, &image_layout_maker);
+
+    const uint32_t framebuffer_align = dkImageLayoutGetAlignment(&framebuffer_layout);
+    const uint32_t framebuffer_size = sm64nx_gfx_align_u32(dkImageLayoutGetSize(&framebuffer_layout),
+                                                           framebuffer_align);
+
+    DkMemBlockMaker mem_block_maker;
+    dkMemBlockMakerDefaults(&mem_block_maker, sDekoRenderer.device, SM64NX_GFX_DEKO_FB_NUM * framebuffer_size);
+    mem_block_maker.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
+    sDekoRenderer.framebuffer_mem = dkMemBlockCreate(&mem_block_maker);
+    if (sDekoRenderer.framebuffer_mem == NULL) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    DkImage const* swapchain_images[SM64NX_GFX_DEKO_FB_NUM];
+    for (unsigned int i = 0; i < SM64NX_GFX_DEKO_FB_NUM; i++) {
+        swapchain_images[i] = &sDekoRenderer.framebuffers[i];
+        dkImageInitialize(&sDekoRenderer.framebuffers[i], &framebuffer_layout, sDekoRenderer.framebuffer_mem,
+                          i * framebuffer_size);
+    }
+
+    DkSwapchainMaker swapchain_maker;
+    dkSwapchainMakerDefaults(&swapchain_maker, sDekoRenderer.device, nwindowGetDefault(),
+                             swapchain_images, SM64NX_GFX_DEKO_FB_NUM);
+    sDekoRenderer.swapchain = dkSwapchainCreate(&swapchain_maker);
+    if (sDekoRenderer.swapchain == NULL) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    dkMemBlockMakerDefaults(&mem_block_maker, sDekoRenderer.device, SM64NX_GFX_DEKO_CODEMEM_SIZE);
+    mem_block_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Code;
+    sDekoRenderer.code_mem = dkMemBlockCreate(&mem_block_maker);
+    if (sDekoRenderer.code_mem == NULL) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    if (!sm64nx_gfx_deko_load_shader(&sDekoRenderer.vertex_shader, triangle_vsh_dksh, triangle_vsh_dksh_size) ||
+        !sm64nx_gfx_deko_load_shader(&sDekoRenderer.fragment_shader, color_fsh_dksh, color_fsh_dksh_size)) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    dkMemBlockMakerDefaults(&mem_block_maker, sDekoRenderer.device, SM64NX_GFX_DEKO_CMDMEM_SIZE);
+    mem_block_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
+    sDekoRenderer.command_mem = dkMemBlockCreate(&mem_block_maker);
+    if (sDekoRenderer.command_mem == NULL) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    DkCmdBufMaker command_buffer_maker;
+    dkCmdBufMakerDefaults(&command_buffer_maker, sDekoRenderer.device);
+    sDekoRenderer.command_buffer = dkCmdBufCreate(&command_buffer_maker);
+    if (sDekoRenderer.command_buffer == NULL) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    dkCmdBufAddMemory(sDekoRenderer.command_buffer, sDekoRenderer.command_mem, 0, SM64NX_GFX_DEKO_CMDMEM_SIZE);
+
+    for (unsigned int i = 0; i < SM64NX_GFX_DEKO_FB_NUM; i++) {
+        DkImageView image_view;
+        dkImageViewDefaults(&image_view, &sDekoRenderer.framebuffers[i]);
+        dkCmdBufBindRenderTarget(sDekoRenderer.command_buffer, &image_view, NULL);
+        sDekoRenderer.bind_framebuffer_cmds[i] = dkCmdBufFinishList(sDekoRenderer.command_buffer);
+        if (sDekoRenderer.bind_framebuffer_cmds[i] == 0) {
+            sm64nx_gfx_deko_mark_error();
+            return;
+        }
+    }
+
+    const DkViewport viewport = { 0.0f, 0.0f, (float)SM64NX_GFX_DEKO_FB_WIDTH,
+                                  (float)SM64NX_GFX_DEKO_FB_HEIGHT, 0.0f, 1.0f };
+    const DkScissor scissor = { 0, 0, SM64NX_GFX_DEKO_FB_WIDTH, SM64NX_GFX_DEKO_FB_HEIGHT };
+    DkShader const* shaders[] = { &sDekoRenderer.vertex_shader, &sDekoRenderer.fragment_shader };
+    DkRasterizerState rasterizer_state;
+    DkColorState color_state;
+    DkColorWriteState color_write_state;
+    dkRasterizerStateDefaults(&rasterizer_state);
+    dkColorStateDefaults(&color_state);
+    dkColorWriteStateDefaults(&color_write_state);
+
+    dkCmdBufSetViewports(sDekoRenderer.command_buffer, 0, &viewport, 1);
+    dkCmdBufSetScissors(sDekoRenderer.command_buffer, 0, &scissor, 1);
+    dkCmdBufClearColorFloat(sDekoRenderer.command_buffer, 0, DkColorMask_RGBA, 0.12f, 0.02f, 0.22f, 1.0f);
+    dkCmdBufBindShaders(sDekoRenderer.command_buffer, DkStageFlag_GraphicsMask, shaders,
+                        sizeof(shaders) / sizeof(shaders[0]));
+    dkCmdBufBindRasterizerState(sDekoRenderer.command_buffer, &rasterizer_state);
+    dkCmdBufBindColorState(sDekoRenderer.command_buffer, &color_state);
+    dkCmdBufBindColorWriteState(sDekoRenderer.command_buffer, &color_write_state);
+    dkCmdBufDraw(sDekoRenderer.command_buffer, DkPrimitive_Triangles, 3, 1, 0, 0);
+    sDekoRenderer.render_cmd = dkCmdBufFinishList(sDekoRenderer.command_buffer);
+    if (sDekoRenderer.render_cmd == 0) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+    sDekoRenderer.solid_triangle_ready = true;
+
+    DkQueueMaker queue_maker;
+    dkQueueMakerDefaults(&queue_maker, sDekoRenderer.device);
+    queue_maker.flags = DkQueueFlags_Graphics;
+    sDekoRenderer.queue = dkQueueCreate(&queue_maker);
+    if (sDekoRenderer.queue == NULL) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    sDekoRenderer.initialized = true;
+}
 
 static void gfx_switch_wm_init(const char* window_title) {
     (void)window_title;
@@ -185,25 +417,87 @@ static void gfx_switch_renderer_draw_triangles(float buf_vbo[], size_t buf_vbo_l
 }
 
 static void gfx_switch_renderer_init(void) {
+    if (sDekoRendererEnabled) {
+        sm64nx_gfx_deko_init();
+    }
 }
 
 static void gfx_switch_renderer_on_resize(void) {
 }
 
 static void gfx_switch_renderer_start_frame(void) {
+    if (!sDekoRenderer.initialized) {
+        return;
+    }
+
+    sDekoRenderer.acquired_slot = dkQueueAcquireImage(sDekoRenderer.queue, sDekoRenderer.swapchain);
+    if (sDekoRenderer.acquired_slot < 0 || sDekoRenderer.acquired_slot >= SM64NX_GFX_DEKO_FB_NUM) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    dkQueueSubmitCommands(sDekoRenderer.queue, sDekoRenderer.bind_framebuffer_cmds[sDekoRenderer.acquired_slot]);
+    dkQueueSubmitCommands(sDekoRenderer.queue, sDekoRenderer.render_cmd);
+    if (dkQueueIsInErrorState(sDekoRenderer.queue)) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+    sDekoRenderer.frame_active = true;
 }
 
 static void gfx_switch_renderer_end_frame(void) {
 }
 
 static void gfx_switch_renderer_finish_render(void) {
+    if (!sDekoRenderer.initialized || !sDekoRenderer.frame_active) {
+        return;
+    }
+
+    dkQueuePresentImage(sDekoRenderer.queue, sDekoRenderer.swapchain, sDekoRenderer.acquired_slot);
+    dkQueueWaitIdle(sDekoRenderer.queue);
+    if (dkQueueIsInErrorState(sDekoRenderer.queue)) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    sDekoRenderer.presented_frames++;
+    sDekoRenderer.frame_active = false;
 }
 
 static const char* gfx_switch_renderer_get_name(void) {
-    return "SwitchNull";
+    return sDekoRendererEnabled ? "SwitchDekoLifecycle" : "SwitchNull";
 }
 
 static void gfx_switch_renderer_shutdown(void) {
+    sm64nx_gfx_deko_destroy(false);
+}
+
+Sm64NxGfxRendererLifecycleProbeStatus sm64nx_gfx_renderer_lifecycle_probe(void) {
+    Sm64NxGfxRendererLifecycleProbeStatus status = { 0 };
+
+    sDekoRendererEnabled = true;
+    gfx_switch_renderer_api.init();
+    status.init_ok = sDekoRenderer.initialized && !sDekoRenderer.had_error;
+
+    if (status.init_ok) {
+        gfx_switch_renderer_api.start_frame();
+        status.acquired_slot = sDekoRenderer.acquired_slot;
+        status.start_frame_ok = sDekoRenderer.frame_active && !sDekoRenderer.had_error;
+
+        gfx_switch_renderer_api.end_frame();
+        gfx_switch_renderer_api.finish_render();
+        status.presented_frames = sDekoRenderer.presented_frames;
+        status.finish_render_ok = status.presented_frames == 1 && !sDekoRenderer.frame_active &&
+                                  !sDekoRenderer.had_error;
+        status.solid_triangle_ok = sDekoRenderer.solid_triangle_ready && status.finish_render_ok;
+        svcSleepThread(SM64NX_GFX_DEKO_TRIANGLE_HOLD_NS);
+    }
+
+    status.queue_error = sDekoRenderer.had_error;
+    gfx_switch_renderer_api.shutdown();
+    status.shutdown_ok = !sDekoRenderer.initialized && sDekoRenderer.device == NULL;
+    sDekoRendererEnabled = false;
+    return status;
 }
 
 struct GfxWindowManagerAPI gfx_switch_wm_api = {
