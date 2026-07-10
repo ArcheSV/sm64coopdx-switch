@@ -11,21 +11,27 @@
 #include "color_fsh_dksh.h"
 #include "sm64nx_platform.h"
 #include "triangle_vsh_dksh.h"
+#include "vbo_color_vsh_dksh.h"
 
 #define SM64NX_GFX_DEKO_FB_NUM 2
 #define SM64NX_GFX_DEKO_FB_WIDTH 1280
 #define SM64NX_GFX_DEKO_FB_HEIGHT 720
 #define SM64NX_GFX_DEKO_CODEMEM_SIZE (64 * 1024)
 #define SM64NX_GFX_DEKO_CMDMEM_SIZE (16 * 1024)
+#define SM64NX_GFX_DEKO_VERTEXMEM_SIZE (16 * 1024)
 #define SM64NX_GFX_DEKO_TRIANGLE_HOLD_NS 500000000LL
+#define SM64NX_GFX_SIMPLE_VBO_STRIDE_FLOATS 7
 
 typedef struct Sm64NxGfxDekoRendererState {
     bool initialized;
     bool frame_active;
     bool had_error;
     bool solid_triangle_ready;
+    bool dynamic_vbo_ready;
     int acquired_slot;
     int presented_frames;
+    int draw_triangle_calls;
+    int drawn_triangles;
     DkDevice device;
     DkMemBlock framebuffer_mem;
     DkImage framebuffers[SM64NX_GFX_DEKO_FB_NUM];
@@ -33,13 +39,20 @@ typedef struct Sm64NxGfxDekoRendererState {
     DkMemBlock code_mem;
     uint32_t code_mem_offset;
     DkShader vertex_shader;
+    DkShader vbo_vertex_shader;
     DkShader fragment_shader;
+    DkMemBlock vertex_mem;
     DkMemBlock command_mem;
     DkCmdBuf command_buffer;
     DkCmdList bind_framebuffer_cmds[SM64NX_GFX_DEKO_FB_NUM];
     DkCmdList render_cmd;
     DkQueue queue;
 } Sm64NxGfxDekoRendererState;
+
+typedef struct Sm64NxGfxSimpleVboVertex {
+    float position[4];
+    float color[3];
+} Sm64NxGfxSimpleVboVertex;
 
 static bool sDekoRendererEnabled = false;
 static Sm64NxGfxDekoRendererState sDekoRenderer;
@@ -61,6 +74,9 @@ static void sm64nx_gfx_deko_destroy(bool preserve_error) {
     }
     if (sDekoRenderer.command_mem != NULL) {
         dkMemBlockDestroy(sDekoRenderer.command_mem);
+    }
+    if (sDekoRenderer.vertex_mem != NULL) {
+        dkMemBlockDestroy(sDekoRenderer.vertex_mem);
     }
     if (sDekoRenderer.code_mem != NULL) {
         dkMemBlockDestroy(sDekoRenderer.code_mem);
@@ -167,7 +183,16 @@ static void sm64nx_gfx_deko_init(void) {
     }
 
     if (!sm64nx_gfx_deko_load_shader(&sDekoRenderer.vertex_shader, triangle_vsh_dksh, triangle_vsh_dksh_size) ||
+        !sm64nx_gfx_deko_load_shader(&sDekoRenderer.vbo_vertex_shader, vbo_color_vsh_dksh, vbo_color_vsh_dksh_size) ||
         !sm64nx_gfx_deko_load_shader(&sDekoRenderer.fragment_shader, color_fsh_dksh, color_fsh_dksh_size)) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    dkMemBlockMakerDefaults(&mem_block_maker, sDekoRenderer.device, SM64NX_GFX_DEKO_VERTEXMEM_SIZE);
+    mem_block_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
+    sDekoRenderer.vertex_mem = dkMemBlockCreate(&mem_block_maker);
+    if (sDekoRenderer.vertex_mem == NULL) {
         sm64nx_gfx_deko_mark_error();
         return;
     }
@@ -352,7 +377,7 @@ static struct ShaderProgram* gfx_switch_renderer_lookup_shader(struct ColorCombi
 
 static void gfx_switch_renderer_shader_get_info(struct ShaderProgram* prg, uint8_t* num_inputs, bool used_textures[2]) {
     (void)prg;
-    *num_inputs = 0;
+    *num_inputs = 1;
     used_textures[0] = false;
     used_textures[1] = false;
 }
@@ -411,9 +436,72 @@ static void gfx_switch_renderer_set_use_alpha(bool use_alpha) {
 }
 
 static void gfx_switch_renderer_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris) {
-    (void)buf_vbo;
-    (void)buf_vbo_len;
-    (void)buf_vbo_num_tris;
+    if (!sDekoRenderer.initialized || !sDekoRenderer.frame_active || buf_vbo == NULL || buf_vbo_num_tris == 0) {
+        return;
+    }
+
+    const size_t vertex_count = buf_vbo_num_tris * 3;
+    const size_t required_floats = vertex_count * SM64NX_GFX_SIMPLE_VBO_STRIDE_FLOATS;
+    const size_t required_bytes = vertex_count * sizeof(Sm64NxGfxSimpleVboVertex);
+    if (buf_vbo_len < required_floats || required_bytes > SM64NX_GFX_DEKO_VERTEXMEM_SIZE) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    Sm64NxGfxSimpleVboVertex* vertices = (Sm64NxGfxSimpleVboVertex*)dkMemBlockGetCpuAddr(sDekoRenderer.vertex_mem);
+    for (size_t i = 0; i < vertex_count; i++) {
+        const float* src = &buf_vbo[i * SM64NX_GFX_SIMPLE_VBO_STRIDE_FLOATS];
+        vertices[i].position[0] = src[0];
+        vertices[i].position[1] = src[1];
+        vertices[i].position[2] = src[2];
+        vertices[i].position[3] = src[3];
+        vertices[i].color[0] = src[4];
+        vertices[i].color[1] = src[5];
+        vertices[i].color[2] = src[6];
+    }
+
+    DkShader const* shaders[] = { &sDekoRenderer.vbo_vertex_shader, &sDekoRenderer.fragment_shader };
+    DkRasterizerState rasterizer_state;
+    DkColorState color_state;
+    DkColorWriteState color_write_state;
+    DkVtxAttribState attrib_state[] = {
+        { 0, 0, offsetof(Sm64NxGfxSimpleVboVertex, position), DkVtxAttribSize_4x32, DkVtxAttribType_Float, 0 },
+        { 0, 0, offsetof(Sm64NxGfxSimpleVboVertex, color), DkVtxAttribSize_3x32, DkVtxAttribType_Float, 0 },
+    };
+    DkVtxBufferState buffer_state[] = {
+        { sizeof(Sm64NxGfxSimpleVboVertex), 0 },
+    };
+    dkRasterizerStateDefaults(&rasterizer_state);
+    dkColorStateDefaults(&color_state);
+    dkColorWriteStateDefaults(&color_write_state);
+
+    dkCmdBufBindShaders(sDekoRenderer.command_buffer, DkStageFlag_GraphicsMask, shaders,
+                        sizeof(shaders) / sizeof(shaders[0]));
+    dkCmdBufBindRasterizerState(sDekoRenderer.command_buffer, &rasterizer_state);
+    dkCmdBufBindColorState(sDekoRenderer.command_buffer, &color_state);
+    dkCmdBufBindColorWriteState(sDekoRenderer.command_buffer, &color_write_state);
+    dkCmdBufBindVtxBuffer(sDekoRenderer.command_buffer, 0, dkMemBlockGetGpuAddr(sDekoRenderer.vertex_mem),
+                          (uint32_t)required_bytes);
+    dkCmdBufBindVtxAttribState(sDekoRenderer.command_buffer, attrib_state,
+                               sizeof(attrib_state) / sizeof(attrib_state[0]));
+    dkCmdBufBindVtxBufferState(sDekoRenderer.command_buffer, buffer_state,
+                               sizeof(buffer_state) / sizeof(buffer_state[0]));
+    dkCmdBufDraw(sDekoRenderer.command_buffer, DkPrimitive_Triangles, (uint32_t)vertex_count, 1, 0, 0);
+    DkCmdList dynamic_cmd = dkCmdBufFinishList(sDekoRenderer.command_buffer);
+    if (dynamic_cmd == 0) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    dkQueueSubmitCommands(sDekoRenderer.queue, dynamic_cmd);
+    if (dkQueueIsInErrorState(sDekoRenderer.queue)) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    sDekoRenderer.draw_triangle_calls++;
+    sDekoRenderer.drawn_triangles += (int)buf_vbo_num_tris;
+    sDekoRenderer.dynamic_vbo_ready = true;
 }
 
 static void gfx_switch_renderer_init(void) {
@@ -484,12 +572,24 @@ Sm64NxGfxRendererLifecycleProbeStatus sm64nx_gfx_renderer_lifecycle_probe(void) 
         status.acquired_slot = sDekoRenderer.acquired_slot;
         status.start_frame_ok = sDekoRenderer.frame_active && !sDekoRenderer.had_error;
 
+        float simple_vbo[] = {
+             0.00f,  0.55f, 0.0f, 1.0f, 1.0f, 0.2f, 0.2f,
+            -0.55f, -0.55f, 0.0f, 1.0f, 0.2f, 1.0f, 0.2f,
+             0.55f, -0.55f, 0.0f, 1.0f, 0.2f, 0.3f, 1.0f,
+        };
+        gfx_switch_renderer_api.draw_triangles(simple_vbo,
+                                               sizeof(simple_vbo) / sizeof(simple_vbo[0]),
+                                               1);
+
         gfx_switch_renderer_api.end_frame();
         gfx_switch_renderer_api.finish_render();
         status.presented_frames = sDekoRenderer.presented_frames;
         status.finish_render_ok = status.presented_frames == 1 && !sDekoRenderer.frame_active &&
                                   !sDekoRenderer.had_error;
         status.solid_triangle_ok = sDekoRenderer.solid_triangle_ready && status.finish_render_ok;
+        status.dynamic_vbo_ok = sDekoRenderer.dynamic_vbo_ready && status.finish_render_ok;
+        status.draw_triangle_calls = sDekoRenderer.draw_triangle_calls;
+        status.drawn_triangles = sDekoRenderer.drawn_triangles;
         svcSleepThread(SM64NX_GFX_DEKO_TRIANGLE_HOLD_NS);
     }
 

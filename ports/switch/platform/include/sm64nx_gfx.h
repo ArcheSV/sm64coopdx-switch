@@ -8,10 +8,13 @@ typedef struct Sm64NxGfxRendererLifecycleProbeStatus {
     bool start_frame_ok;
     bool finish_render_ok;
     bool solid_triangle_ok;
+    bool dynamic_vbo_ok;
     bool shutdown_ok;
     bool queue_error;
     int acquired_slot;
     int presented_frames;
+    int draw_triangle_calls;
+    int drawn_triangles;
 } Sm64NxGfxRendererLifecycleProbeStatus;
 
 extern struct GfxWindowManagerAPI gfx_switch_wm_api;
