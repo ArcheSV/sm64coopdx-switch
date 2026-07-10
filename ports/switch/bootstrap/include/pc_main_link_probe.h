@@ -5,6 +5,7 @@
 typedef struct Sm64NxPcStartupProbeStatus {
     bool link_ok;
     bool cli_parse_ok;
+    bool fs_init_ok;
     bool backend_select_ok;
     bool window_api_ok;
     bool render_api_ok;

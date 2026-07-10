@@ -29,11 +29,11 @@ typedef struct BootstrapFsProbe {
     bool content_ok;
 } BootstrapFsProbe;
 
-static BootstrapFsProbe run_fs_probe(void) {
+static BootstrapFsProbe run_fs_probe(bool fs_initialized) {
     BootstrapFsProbe status = { 0 };
     const char* probe_text = "sm64coopdx switch bootstrap probe\n";
 
-    status.init_ok = fs_init(sm64nx_user_path());
+    status.init_ok = fs_initialized || fs_init(sm64nx_user_path());
     if (!status.init_ok) {
         return status;
     }
@@ -79,6 +79,7 @@ static void print_runtime_probe_status(const Sm64NxAudioProbeStatus* audio_statu
     printf("Switch linked startup probe:\n");
     printf("  pc_main object: %s\n", startup_status->link_ok ? "linked" : "unexpected state");
     printf("  cli parse:      %s\n", startup_status->cli_parse_ok ? "ok" : "fail");
+    printf("  fs init:        %s\n", startup_status->fs_init_ok ? "ok" : "fail");
     printf("  backend select: %s\n", startup_status->backend_select_ok ? "ok" : "fail");
     printf("  window api:     %s\n", startup_status->window_api_ok ? "Switch" : "unexpected");
     printf("  renderer api:   %s\n", startup_status->render_api_ok ? "Switch" : "unexpected");
@@ -128,7 +129,7 @@ int main(int argc, char* argv[]) {
     printf("platform init: %s\n", platform_ok ? "ok" : "fail");
     printf("Filesystem root: %s\n\n", sm64nx_user_path());
 
-    const BootstrapFsProbe fs_probe = run_fs_probe();
+    const BootstrapFsProbe fs_probe = run_fs_probe(startup_status.fs_init_ok);
     print_fs_probe_status(&fs_probe);
 
     sm64nx_controller_update();

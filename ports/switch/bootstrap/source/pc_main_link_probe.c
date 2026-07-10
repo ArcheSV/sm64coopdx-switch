@@ -15,6 +15,7 @@ Sm64NxPcStartupProbeStatus sm64nx_pc_main_pre_rom_probe(void) {
 
     status.link_ok = sm64nx_pc_main_link_probe();
     status.cli_parse_ok = parse_cli_opts(1, argv);
+    status.fs_init_ok = fs_init(sys_user_path());
 
     select_graphics_backend();
     status.window_api_ok = gWindowApi == &gfx_switch_wm_api;
