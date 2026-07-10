@@ -34,6 +34,7 @@ sdmc:/switch/sm64coopdx-switch/
 ├── sm64coopdx-switch.nro
 ├── baserom.us.z64 <- The ROM that YOU have
 ├── mods/
+├── palettes/
 └── lang/
     ├── English.ini
     └── ...
