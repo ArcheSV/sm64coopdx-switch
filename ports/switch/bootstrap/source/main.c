@@ -11,6 +11,7 @@
 #include "pc/gfx/gfx_window_manager_api.h"
 #include "game_init_link_probe.h"
 #include "pc_main_link_probe.h"
+#include "rom_assets_link_probe.h"
 #include "sm64nx_audio.h"
 #include "sm64nx_controller.h"
 #include "sm64nx_deko_probe.h"
@@ -178,6 +179,14 @@ static bool game_init_probe_all_ok(const Sm64NxGameInitProbeStatus* status) {
     return status->link_ok && status->controller_globals_ok && status->adjust_analog_ok;
 }
 
+static const char* rom_assets_probe_summary(const Sm64NxRomAssetsProbeStatus* status) {
+    if (!status->rom_file_present) {
+        return "missing";
+    }
+
+    return status->load_ok ? "ok" : "fail";
+}
+
 static bool audio_probe_all_ok(const Sm64NxAudioProbeStatus* status) {
     return status->init_ok && status->play_ok;
 }
@@ -186,6 +195,7 @@ static bool write_bootstrap_status_report_file(const char* report_path,
                                                const BootstrapFsProbe* fs_status,
                                                const Sm64NxPcStartupProbeStatus* startup_status,
                                                const Sm64NxGameInitProbeStatus* game_init_status,
+                                               const Sm64NxRomAssetsProbeStatus* rom_assets_status,
                                                const Sm64NxDekoProbeStatus* deko_status,
                                                const Sm64NxGfxRendererLifecycleProbeStatus* renderer_status,
                                                const Sm64NxGfxPcFrameProbeStatus* pc_frame_status,
@@ -202,6 +212,14 @@ static bool write_bootstrap_status_report_file(const char* report_path,
     fprintf(out, "fs: %s\n", fs_probe_all_ok(fs_status) ? "ok" : "fail");
     fprintf(out, "startup: %s\n", startup_probe_all_ok(startup_status) ? "ok" : "fail");
     fprintf(out, "game init link: %s\n", game_init_probe_all_ok(game_init_status) ? "ok" : "fail");
+    fprintf(out, "rom assets: %s\n", rom_assets_probe_summary(rom_assets_status));
+    fprintf(out, "rom assets path: %s\n", rom_assets_status->rom_path);
+    fprintf(out, "rom assets file present: %s\n", rom_assets_status->rom_file_present ? "yes" : "no");
+    fprintf(out, "rom assets queue: %s\n", rom_assets_status->queue_ok ? "ok" : "not run");
+    fprintf(out, "rom assets load: %s\n", rom_assets_status->load_ok ? "ok" : "not ok");
+    fprintf(out, "rom assets loaded nonzero: %s\n", rom_assets_status->loaded_nonzero ? "yes" : "no");
+    fprintf(out, "rom assets expected sample: %s\n", rom_assets_status->expected_sample_ok ? "ok" : "fail");
+    fprintf(out, "rom assets sample sum: %u\n", rom_assets_status->sample_sum);
     fprintf(out, "deko3d: %s\n", deko_probe_all_ok(deko_status) ? "ok" : "fail");
     fprintf(out, "renderer lifecycle: %s\n", renderer_lifecycle_probe_all_ok(renderer_status) ? "ok" : "fail");
     fprintf(out, "gfx_pc displaylist frame: %s\n", pc_frame_probe_all_ok(pc_frame_status) ? "ok" : "fail");
@@ -251,6 +269,7 @@ static bool write_bootstrap_status_report_file(const char* report_path,
 static bool write_bootstrap_status_report(const BootstrapFsProbe* fs_status,
                                           const Sm64NxPcStartupProbeStatus* startup_status,
                                           const Sm64NxGameInitProbeStatus* game_init_status,
+                                          const Sm64NxRomAssetsProbeStatus* rom_assets_status,
                                           const Sm64NxDekoProbeStatus* deko_status,
                                           const Sm64NxGfxRendererLifecycleProbeStatus* renderer_status,
                                           const Sm64NxGfxPcFrameProbeStatus* pc_frame_status,
@@ -271,8 +290,8 @@ static bool write_bootstrap_status_report(const BootstrapFsProbe* fs_status,
             continue;
         }
 
-        if (write_bootstrap_status_report_file(report_path, fs_status, startup_status, game_init_status, deko_status,
-                                               renderer_status, pc_frame_status, audio_status,
+        if (write_bootstrap_status_report_file(report_path, fs_status, startup_status, game_init_status,
+                                               rom_assets_status, deko_status, renderer_status, pc_frame_status, audio_status,
                                                controller_status, raw_key)) {
             snprintf(written_path, written_path_size, "%s", report_path);
             return true;
@@ -286,15 +305,17 @@ static bool write_bootstrap_status_report(const BootstrapFsProbe* fs_status,
 static void print_compact_summary(const BootstrapFsProbe* fs_status,
                                   const Sm64NxPcStartupProbeStatus* startup_status,
                                   const Sm64NxGameInitProbeStatus* game_init_status,
+                                  const Sm64NxRomAssetsProbeStatus* rom_assets_status,
                                   const Sm64NxDekoProbeStatus* deko_status,
                                   const Sm64NxGfxRendererLifecycleProbeStatus* renderer_status,
                                   const Sm64NxGfxPcFrameProbeStatus* pc_frame_status,
                                   const Sm64NxAudioProbeStatus* audio_status,
                                   bool report_ok) {
-    printf("Summary: fs:%s startup:%s game:%s deko:%s gfxapi:%s pcgfx:%s audio:%s report:%s\n",
+    printf("Summary: fs:%s startup:%s game:%s rom:%s deko:%s gfxapi:%s pcgfx:%s audio:%s report:%s\n",
            fs_probe_all_ok(fs_status) ? "ok" : "fail",
            startup_probe_all_ok(startup_status) ? "ok" : "fail",
            game_init_probe_all_ok(game_init_status) ? "ok" : "fail",
+           rom_assets_probe_summary(rom_assets_status),
            deko_probe_all_ok(deko_status) ? "ok" : "fail",
            renderer_lifecycle_probe_all_ok(renderer_status) ? "ok" : "fail",
            pc_frame_probe_all_ok(pc_frame_status) ? "ok" : "fail",
@@ -336,13 +357,15 @@ int main(int argc, char* argv[]) {
     printf("Filesystem root: %s\n\n", sm64nx_user_path());
 
     const BootstrapFsProbe fs_probe = run_fs_probe(startup_status.fs_init_ok);
+    const Sm64NxRomAssetsProbeStatus rom_assets_status = sm64nx_rom_assets_link_probe();
 
     sm64nx_controller_update();
     const Sm64NxControllerSnapshot controller_status = sm64nx_controller_snapshot();
     const uint32_t raw_key = controller_get_raw_key();
     const Sm64NxAudioProbeStatus audio_status = sm64nx_audio_probe_play_tone(440);
     char report_path[BOOTSTRAP_STATUS_REPORT_PATH_SIZE] = BOOTSTRAP_STATUS_REPORT_PATH;
-    const bool report_ok = write_bootstrap_status_report(&fs_probe, &startup_status, &game_init_status, &deko_status,
+    const bool report_ok = write_bootstrap_status_report(&fs_probe, &startup_status, &game_init_status,
+                                                         &rom_assets_status, &deko_status,
                                                          &renderer_lifecycle_status, &pc_frame_status, &audio_status,
                                                          &controller_status, raw_key,
                                                          report_path, sizeof(report_path));
@@ -357,7 +380,7 @@ int main(int argc, char* argv[]) {
     consoleClear();
     printf("\x1b[1;1H");
     printf("SM64CoopDX Switch bootstrap\n");
-    print_compact_summary(&fs_probe, &startup_status, &game_init_status, &deko_status, &renderer_lifecycle_status,
+    print_compact_summary(&fs_probe, &startup_status, &game_init_status, &rom_assets_status, &deko_status, &renderer_lifecycle_status,
                           &pc_frame_status, &audio_status, report_ok);
     printf("Deko visible: %d frames, last slot %d\n", deko_status.visible_frame_count, deko_status.acquired_slot);
     printf("Gfx API: init %s frame %s tri %s vbo %s state %s tex %s djui %s p%d\n",
@@ -384,13 +407,18 @@ int main(int argc, char* argv[]) {
            game_init_status.stick_x,
            game_init_status.stick_y,
            game_init_status.stick_mag);
+    printf("ROM asset: %s file %s load %s sum %u\n",
+           rom_assets_status.rom_file_present ? "present" : "missing",
+           rom_assets_status.rom_file_present ? "yes" : "no",
+           rom_assets_status.load_ok ? "ok" : "not-run/fail",
+           rom_assets_status.sample_sum);
     printf("Renderer: %s | Input: %s | Raw key: 0x%08x\n",
            gRenderApi->get_name(),
            controller_status.connected ? "connected" : "not connected",
            raw_key);
     printf("Report: %s\n", report_ok ? "ok" : "fail");
     printf("Path: %s\n", report_path);
-    printf("Expected: all ok, no ROM/assets used.\n");
+    printf("Expected: all ok; rom ok only if baserom.us.z64 is on SD.\n");
     printf("Press A to replay the audio tone. Press + to exit.\n");
     consoleUpdate(NULL);
 
