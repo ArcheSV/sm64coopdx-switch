@@ -20,7 +20,7 @@ APP_TITLE   := SM64CoopDX Switch Smoke
 APP_AUTHOR  := ArcheSV
 APP_VERSION := 0.0.1
 NO_ICON     := 1
-DEFINES     := -DNON_MATCHING=1 -DAVOID_UB=1
+DEFINES     := -DNON_MATCHING=1 -DAVOID_UB=1 -DSM64NX_SMOKE=1
 
 ARCH        := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 
@@ -44,8 +44,12 @@ export VPATH     := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
 
 export DEPSDIR   := $(CURDIR)/$(BUILD)
 
-CFILES           := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
-CPPFILES         := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
+CFILES           := $(filter-out \
+	sm64nx_djui_hud_runtime.c sm64nx_game_entry.c sm64nx_lighting_stub.c \
+	sm64nx_model_registry.c sm64nx_offline.c sm64nx_offline_features.c sm64nx_offline_sync.c \
+	sm64nx_pc_platform.c sm64nx_rom_checker.c sm64nx_vanilla_compat.c, \
+	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c))))
+CPPFILES         := $(filter-out sm64nx_dynos_compat.cpp,$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp))))
 SFILES           := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 BINFILES         := $(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
 SHADERFILES      := $(foreach dir,$(SHADERS),$(notdir $(wildcard $(dir)/*.glsl)))
