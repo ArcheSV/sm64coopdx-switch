@@ -6,6 +6,12 @@
 #include "pc/pc_main.c"
 #undef main
 
+static unsigned int sMainLoopProbeCount = 0;
+
+static void sm64nx_main_loop_probe_iter(void) {
+    sMainLoopProbeCount++;
+}
+
 bool sm64nx_pc_main_link_probe(void) {
     return !gGameInited && !gGfxInited;
 }
@@ -40,6 +46,11 @@ Sm64NxPcStartupProbeStatus sm64nx_pc_main_pre_rom_probe(void) {
         const char* rom_setup_text = "No rom detected, drag & drop Super Mario 64 (U) [!].z64 on to this screen";
         loading_screen_set_segment_text(rom_setup_text);
         status.rom_setup_text_ok = strcmp(gCurrLoadingSegment.str, rom_setup_text) == 0;
+    }
+    if (status.gfx_init_ok) {
+        sMainLoopProbeCount = 0;
+        gWindowApi->main_loop(sm64nx_main_loop_probe_iter);
+        status.main_loop_once_ok = sMainLoopProbeCount == 1;
     }
 
     return status;

@@ -27,7 +27,7 @@ static void gfx_switch_wm_set_scroll_callback(void (*on_scroll)(float, float)) {
 }
 
 static void gfx_switch_wm_main_loop(void (*run_one_game_iter)(void)) {
-    while (appletMainLoop()) {
+    if (appletMainLoop()) {
         run_one_game_iter();
     }
 }
