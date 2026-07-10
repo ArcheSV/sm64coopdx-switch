@@ -137,7 +137,9 @@ void exclamation_box_spawn_contents(struct ExclamationBoxContent *content, u8 it
                 // hack: Sync everything
                 sync_object_set_id(spawnedObject);
                 struct SyncObject* so = sync_object_get(spawnedObject->oSyncID);
-                so->extendedModelId = content->model;
+                if (so != NULL) {
+                    so->extendedModelId = content->model;
+                }
 
                 struct Object* spawn_objects[] = { spawnedObject };
                 u32 models[] = { model };

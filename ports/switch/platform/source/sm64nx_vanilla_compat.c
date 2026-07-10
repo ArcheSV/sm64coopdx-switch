@@ -3,14 +3,21 @@
 #include <string.h>
 #include <ultra64.h>
 
+#include "sm64nx_offline.h"
+
 #include "engine/math_util.h"
 #include "game/object_helpers.h"
 #include "game/object_list_processor.h"
+#include "game/camera.h"
+#include "game/ingame_menu.h"
 #include "object_constants.h"
 #include "object_fields.h"
+#include "behavior_table.h"
 #include "pc/lua/smlua.h"
 #include "pc/lua/utils/smlua_gfx_utils.h"
 #include "pc/lua/utils/smlua_obj_utils.h"
+#include "pc/djui/djui.h"
+#include "pc/mods/mods.h"
 #include "pc/network/network.h"
 #include "pc/network/network_player.h"
 #include "pc/network/network_utils.h"
@@ -52,6 +59,27 @@ void sm64nx_offline_network_init(void) {
     player->overridePalette = configPlayerPalette;
     snprintf(player->name, sizeof(player->name), "%s", configPlayerName[0] != '\0' ? configPlayerName : "Player");
     snprintf(player->discordId, sizeof(player->discordId), "%s", "0");
+    gNetworkAreaTimer = 0;
+    gNetworkAreaTimerClock = 0;
+}
+
+void network_player_update_model(u8 localIndex) {
+    if (localIndex >= MAX_PLAYERS) return;
+    struct MarioState* mario = &gMarioStates[localIndex];
+    struct NetworkPlayer* player = &gNetworkPlayers[localIndex];
+    u8 character = player->overrideModelIndex;
+    if (character >= CT_MAX) character = CT_MARIO;
+    mario->character = &gCharacters[character];
+    if (mario->marioObj != NULL && mario->marioObj->behavior == bhvMario) {
+        obj_set_model(mario->marioObj, mario->character->modelId);
+    }
+}
+
+void sm64nx_offline_update(void) {
+    sm64nx_offline_apply_settings();
+    if (!network_check_singleplayer_pause() && !gDjuiInMainMenu) {
+        ++gNetworkAreaTimer;
+    }
 }
 
 bool network_player_name_valid(char *buffer) {
@@ -75,7 +103,8 @@ u8 network_local_index_from_global(u8 globalIndex) {
 }
 
 bool network_check_singleplayer_pause(void) {
-    return true;
+    return ((gMenuMode != -1) || (gCameraMovementFlags & CAM_MOVE_PAUSE_SCREEN)) &&
+           !gDjuiInPlayerMenu && mods_get_all_pausable();
 }
 
 u8 network_global_index_from_local(u8 localIndex) {

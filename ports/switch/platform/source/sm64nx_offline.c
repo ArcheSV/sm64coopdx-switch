@@ -35,6 +35,19 @@ struct NametagsSettings gNametagsSettings = {
 // panel should always display its version label instead of an update prompt.
 bool gUpdateMessage = false;
 
+void sm64nx_offline_apply_settings(void) {
+    gServerSettings.playerInteractions = configPlayerInteraction;
+    gServerSettings.playerKnockbackStrength = configPlayerKnockbackStrength;
+    gServerSettings.pvpType = configPvpType;
+    gServerSettings.stayInLevelAfterStar = configStayInLevelAfterStar;
+    gServerSettings.bouncyLevelBounds = configBouncyLevelBounds;
+    gServerSettings.skipIntro = configSkipIntro;
+    gServerSettings.pauseAnywhere = configPauseAnywhere;
+    gServerSettings.bubbleDeath = configBubbleDeath;
+    gServerSettings.nametags = configNametags;
+    gServerSettings.maxPlayers = 1;
+}
+
 void sm64nx_offline_start_game(void) {
     stop_demo(NULL);
     djui_panel_shutdown();
@@ -45,6 +58,7 @@ void sm64nx_offline_start_game(void) {
     gCurrSaveFileNum = (s16) configHostSaveSlot;
 
     update_all_mario_stars();
+    sm64nx_offline_apply_settings();
     sm64nx_offline_network_init();
     fake_lvl_init_from_save_file();
     gChangeLevelTransition = gLevelValues.entryLevel;

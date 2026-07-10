@@ -58,6 +58,7 @@ unsigned long long camera_config_is_y_inverted() { return 0; }
 SM64NX_STUB(controller_mouse_read_window)
 
 SM64NX_STUB(ban_list_add)
+SM64NX_STUB(dynos_gfx_init)
 
 #if !defined(SM64NX_ENABLE_DJUI)
 SM64NX_STUB(djui_base_destroy)
@@ -350,18 +351,6 @@ SM64NX_STUB(smlua_override_behavior)
 SM64NX_STUB(smlua_push_object)
 #endif
 
-SM64NX_STUB(sync_object_forget)
-SM64NX_STUB(sync_object_forget_last_reliable_packet)
-SM64NX_STUB(sync_object_get)
-SM64NX_STUB(sync_object_get_object)
-SM64NX_STUB(sync_object_init)
-SM64NX_STUB(sync_object_init_field_with_size)
-SM64NX_STUB(sync_object_is_initialized)
-SM64NX_STUB(sync_object_is_owned_locally)
-SM64NX_STUB(sync_object_override_object)
-SM64NX_STUB(sync_object_set_id)
-SM64NX_STUB(sync_object_should_own)
-SM64NX_STUB(sync_objects_clear)
 SM64NX_STUB(unlock_mutex)
 
 #if !defined(SM64NX_ENABLE_LUA)
