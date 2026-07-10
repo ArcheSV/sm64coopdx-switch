@@ -4,6 +4,10 @@
 
 #include "sm64nx_controller_api.h"
 #include "sm64nx_hid.h"
+#if !defined(SM64NX_SMOKE)
+#include "pc/controller/controller_mouse.h"
+#include "pc/configfile.h"
+#endif
 
 static Sm64NxHidSnapshot s_hid = { 0 };
 static uint32_t s_last_raw_key = VK_INVALID;
@@ -87,6 +91,17 @@ static void sm64nx_controller_read_pad(OSContPad* pad) {
     if (s_hid.right_y < -12000) pad->button |= D_CBUTTONS;
 
     sm64nx_update_last_raw_key(s_hid.buttons_down);
+
+#if !defined(SM64NX_SMOKE)
+    mouse_window_buttons_pressed = s_hid.touch_down ? L_MOUSE_BUTTON : 0;
+    mouse_window_buttons_released = s_hid.touch_up ? L_MOUSE_BUTTON : 0;
+    mouse_window_buttons = s_hid.touch_active ? L_MOUSE_BUTTON : 0;
+    if (s_hid.touch_active) {
+        mouse_window_x = (s_hid.touch_x * configWindow.w) / 1280;
+        mouse_window_y = (s_hid.touch_y * configWindow.h) / 720;
+        mouse_init_ok = true;
+    }
+#endif
 
     s_snapshot.connected = s_hid.connected;
     s_snapshot.nx_buttons = s_hid.buttons;

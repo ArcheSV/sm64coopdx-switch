@@ -33,6 +33,11 @@ typedef struct Sm64NxHidSnapshot {
     int32_t left_y;
     int32_t right_x;
     int32_t right_y;
+    bool touch_active;
+    bool touch_down;
+    bool touch_up;
+    int32_t touch_x;
+    int32_t touch_y;
 } Sm64NxHidSnapshot;
 
 void sm64nx_hid_init(void);
