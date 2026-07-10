@@ -90,6 +90,7 @@ static void print_runtime_probe_status(const Sm64NxAudioProbeStatus* audio_statu
     printf("  gfx init:       %s\n", startup_status->gfx_init_ok ? "ok" : "fail");
     printf("  rom handler:    %s\n", startup_status->rom_handler_ran_ok ? "ran" : "fail");
     printf("  rom status:     %s\n", startup_status->rom_handler_no_rom_ok ? "no ROM ok" : "unexpected ROM");
+    printf("  rom setup text: %s\n", startup_status->rom_setup_text_ok ? "ok" : "fail");
     printf("  controller API: raw key 0x%08x\n", raw_key);
     printf("  wm dimensions:  %ux%u\n", width, height);
     printf("  renderer:       %s\n", gRenderApi->get_name());

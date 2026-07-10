@@ -1,5 +1,7 @@
 #include "pc_main_link_probe.h"
 
+#include <string.h>
+
 #define main sm64nx_disabled_pc_main
 #include "pc/pc_main.c"
 #undef main
@@ -34,6 +36,11 @@ Sm64NxPcStartupProbeStatus sm64nx_pc_main_pre_rom_probe(void) {
     const bool rom_ready = main_rom_handler();
     status.rom_handler_ran_ok = true;
     status.rom_handler_no_rom_ok = !rom_ready && !gRomIsValid;
+    if (status.rom_handler_no_rom_ok) {
+        const char* rom_setup_text = "No rom detected, drag & drop Super Mario 64 (U) [!].z64 on to this screen";
+        loading_screen_set_segment_text(rom_setup_text);
+        status.rom_setup_text_ok = strcmp(gCurrLoadingSegment.str, rom_setup_text) == 0;
+    }
 
     return status;
 }
