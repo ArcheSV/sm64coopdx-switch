@@ -6,6 +6,10 @@
 #include "pc/mods/mods.h"
 #include "pc/cliopts.h"
 
+#if defined(__SWITCH__)
+#include "ports/switch/platform/include/sm64nx_platform.h"
+#endif
+
 #define MAX_PROFILED_MODS 16
 #define REFRESH_RATE 30
 
@@ -30,14 +34,20 @@ struct DjuiPrfDisplay {
 static struct DjuiPrfDisplay *sPrfDisplay = NULL;
 static u8 sPrfDisplayCount = 0;
 
+static f64 djui_lua_profiler_get_seconds(void) {
+#if defined(__SWITCH__)
+    return (f64) sm64nx_ticks_ms() / 1000.0;
+#else
+    return (f64) SDL_GetPerformanceCounter() / (f64) SDL_GetPerformanceFrequency();
+#endif
+}
+
 void lua_profiler_start_counter(UNUSED struct Mod *mod) {
     if (!configLuaProfiler || sPrfDisplay == NULL || gCLIOpts.headless) { return; }
 
     for (s32 i = 0; i != MIN(MAX_PROFILED_MODS, gActiveMods.entryCount); ++i) {
         if (gActiveMods.entries[i] == mod) {
-            f64 freq = SDL_GetPerformanceFrequency();
-            f64 curr = SDL_GetPerformanceCounter();
-            sPrfDisplay->entries[i].counter.start = curr / freq;
+            sPrfDisplay->entries[i].counter.start = djui_lua_profiler_get_seconds();
             return;
         }
     }
@@ -48,11 +58,8 @@ void lua_profiler_stop_counter(UNUSED struct Mod *mod) {
 
     for (s32 i = 0; i != MIN(MAX_PROFILED_MODS, gActiveMods.entryCount); ++i) {
         if (gActiveMods.entries[i] == mod) {
-            f64 freq = SDL_GetPerformanceFrequency();
-            f64 curr = SDL_GetPerformanceCounter();
-
             struct DjuiPrfCounter *counter = &sPrfDisplay->entries[i].counter;
-            counter->end = curr / freq;
+            counter->end = djui_lua_profiler_get_seconds();
             counter->sum += counter->end - counter->start;
             return;
         }

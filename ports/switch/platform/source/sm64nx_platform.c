@@ -8,8 +8,8 @@
 #include <switch.h>
 
 static const char* kDefaultConfig =
-    "# SM64CoopDX Switch config placeholder\n"
-    "# This file is created by the Switch platform smoke test.\n";
+    "# SM64CoopDX Switch configuration\n"
+    "# If no enabled_mod entries exist, all discovered local mods are loaded.\n";
 
 bool sm64nx_ensure_dir(const char* path) {
     if (mkdir(path, 0777) == 0) {

@@ -1,6 +1,15 @@
 #ifndef SMLUA_H
 #define SMLUA_H
 
+#if defined(__SWITCH__) && defined(__cplusplus)
+#include <limits.h>
+// newlib exposes LONG_LONG_MAX but Lua 5.3 checks the C99 LLONG names.
+#if !defined(LLONG_MAX)
+#define LLONG_MAX __LONG_LONG_MAX__
+#define LLONG_MIN (-LLONG_MAX - 1LL)
+#endif
+#endif
+
 #include <lua.h>
 #include <lualib.h>
 #include <lauxlib.h>

@@ -51,6 +51,10 @@ void produce_one_dummy_frame(void (*callback)(), u8 clearColorR, u8 clearColorG,
 void game_deinit(void);
 void game_exit(void);
 
+#if defined(__SWITCH__)
+int sm64nx_game_main(int argc, char *argv[]);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

@@ -36,7 +36,9 @@
 #include "loading.h"
 #include "cliopts.h"
 #include "configfile.h"
+#if !defined(__SWITCH__)
 #include "thread.h"
+#endif
 #include "controller/controller_api.h"
 #if !defined(__SWITCH__)
 #include "controller/controller_keyboard.h"
@@ -55,6 +57,7 @@
 #include "pc/network/network_player.h"
 #include "pc/update_checker.h"
 #endif
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI)
 #include "pc/djui/djui.h"
 #include "pc/djui/djui_unicode.h"
 #include "pc/djui/djui_panel.h"
@@ -62,9 +65,14 @@
 #include "pc/djui/djui_ctx_display.h"
 #include "pc/djui/djui_fps_display.h"
 #include "pc/djui/djui_lua_profiler.h"
+#elif defined(SM64NX_ENABLE_DJUI_HUD)
+#include "pc/djui/djui_unicode.h"
+#endif
 #include "pc/debuglog.h"
 #include "pc/utils/misc.h"
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_MODS)
 #include "pc/mods/mods.h"
+#endif
 
 #include "debug_context.h"
 #include "menu/intro_geo.h"
@@ -89,6 +97,7 @@
 #if defined(__SWITCH__)
 #include "sm64nx_audio.h"
 #include "sm64nx_gfx.h"
+#include "sm64nx_platform.h"
 #else
 #include <SDL2/SDL.h>
 #endif
@@ -136,6 +145,39 @@ extern void thread5_game_loop(void *arg);
 extern void create_next_audio_buffer(s16 *samples, u32 num_samples);
 void game_loop_one_iteration(void);
 
+#if defined(__SWITCH__)
+static int sSm64NxFirstFrameTraceStage = 0;
+static int sSm64NxLoggedFramerateMode = -1;
+static u32 sSm64NxLoggedFrameLimit = 0;
+static int sSm64NxLoggedVsync = -1;
+
+static void sm64nx_trace_first_frame_stage(int stage, const char* log_line) {
+    if (sSm64NxFirstFrameTraceStage < 0 || stage <= sSm64NxFirstFrameTraceStage) {
+        return;
+    }
+    sSm64NxFirstFrameTraceStage = stage;
+    sm64nx_append_log_line(log_line);
+}
+
+static void sm64nx_log_frame_pacing(u32 target_rate, u32 display_rate) {
+    if (sSm64NxLoggedFramerateMode == (int)configFramerateMode &&
+        sSm64NxLoggedFrameLimit == configFrameLimit &&
+        sSm64NxLoggedVsync == (int)configWindow.vsync) {
+        return;
+    }
+
+    char line[160];
+    snprintf(line, sizeof(line),
+             "graphics: pacing mode=%u configured=%u target=%u display=%u vsync=%u",
+             (unsigned int)configFramerateMode, configFrameLimit, target_rate,
+             display_rate, (unsigned int)configWindow.vsync);
+    sm64nx_append_log_line(line);
+    sSm64NxLoggedFramerateMode = (int)configFramerateMode;
+    sSm64NxLoggedFrameLimit = configFrameLimit;
+    sSm64NxLoggedVsync = (int)configWindow.vsync;
+}
+#endif
+
 void dispatch_audio_sptask(UNUSED struct SPTask *spTask) {}
 void set_vblank_handler(UNUSED s32 index, UNUSED struct VblankHandler *handler, UNUSED OSMesgQueue *queue, UNUSED OSMesg *msg) {}
 
@@ -160,8 +202,12 @@ extern void patch_hud_before(void);
 extern void patch_paintings_before(void);
 extern void patch_bubble_particles_before(void);
 extern void patch_snow_particles_before(void);
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI)
 extern void patch_djui_before(void);
+#endif
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI) || defined(SM64NX_ENABLE_DJUI_HUD)
 extern void patch_djui_hud_before(void);
+#endif
 extern void patch_scroll_targets_before(void);
 
 extern void patch_mtx_interpolated(f32 delta);
@@ -172,8 +218,12 @@ extern void patch_hud_interpolated(f32 delta);
 extern void patch_paintings_interpolated(f32 delta);
 extern void patch_bubble_particles_interpolated(f32 delta);
 extern void patch_snow_particles_interpolated(f32 delta);
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI)
 extern void patch_djui_interpolated(f32 delta);
+#endif
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI) || defined(SM64NX_ENABLE_DJUI_HUD)
 extern void patch_djui_hud(f32 delta);
+#endif
 extern void patch_scroll_targets_interpolated(f32 delta);
 
 static void patch_interpolations_before(void) {
@@ -185,8 +235,12 @@ static void patch_interpolations_before(void) {
     patch_paintings_before();
     patch_bubble_particles_before();
     patch_snow_particles_before();
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI)
     patch_djui_before();
+#endif
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI) || defined(SM64NX_ENABLE_DJUI_HUD)
     patch_djui_hud_before();
+#endif
     patch_scroll_targets_before();
 }
 
@@ -199,14 +253,22 @@ static inline void patch_interpolations(f32 delta) {
     patch_paintings_interpolated(delta);
     patch_bubble_particles_interpolated(delta);
     patch_snow_particles_interpolated(delta);
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI)
     patch_djui_interpolated(delta);
+#endif
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI) || defined(SM64NX_ENABLE_DJUI_HUD)
     patch_djui_hud(delta);
+#endif
     patch_scroll_targets_interpolated(delta);
 }
 
 static void compute_fps(f64 curTime) {
     u32 fps = round((f64) sDrawnFrames / MAX(0.001, curTime - sFpsTimeLast));
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI)
     djui_fps_display_update(fps);
+#else
+    (void)fps;
+#endif
     sFpsTimeLast = curTime;
     sDrawnFrames = 0;
 }
@@ -248,6 +310,9 @@ static void select_graphics_backend(void) {
     gWindowApi = &gfx_switch_wm_api;
     gRenderApi = &gfx_switch_renderer_api;
     gAudioApi = &audio_switch;
+    sm64nx_gfx_renderer_set_deko_probe_enabled(true);
+    sm64nx_gfx_renderer_set_texture_backend_enabled(true);
+    sm64nx_append_log_line("graphics: texture backend enabled");
 
     if (!gAudioApi->init()) {
         gAudioApi = &audio_null;
@@ -295,6 +360,9 @@ static void select_graphics_backend(void) {
 }
 
 void produce_interpolation_frames_and_delay(void) {
+#if defined(__SWITCH__)
+    sm64nx_trace_first_frame_stage(4, "first frame: render begin");
+#endif
     u32 refreshRate = get_target_refresh_rate();
 
     gRenderingInterpolated = true;
@@ -305,6 +373,9 @@ void produce_interpolation_frames_and_delay(void) {
         shouldDelay = false;
         refreshRate = displayRefreshRate;
     }
+#if defined(__SWITCH__)
+    sm64nx_log_frame_pacing(refreshRate, displayRefreshRate);
+#endif
 
     f64 targetTime = sFrameTimeStart + sFrameTime;
     s32 numFramesToDraw = get_num_frames_to_draw(sFrameTimeStart, refreshRate);
@@ -329,10 +400,26 @@ void produce_interpolation_frames_and_delay(void) {
         gRenderingDelta = delta;
 
         gfx_start_frame();
+#if defined(__SWITCH__)
+        sm64nx_trace_first_frame_stage(5, "first frame: frame setup complete");
+#endif
         if (!gSkipInterpolationTitleScreen) { patch_interpolations(delta); }
+#if defined(__SWITCH__)
+        sm64nx_trace_first_frame_stage(6, "first frame: display list begin");
+        sm64nx_append_log_line("first frame: send display list begin");
+#endif
         send_display_list(gGfxSPTask);
+#if defined(__SWITCH__)
+        sm64nx_append_log_line("first frame: send display list complete");
+#endif
         gfx_end_frame_render();
+#if defined(__SWITCH__)
+        sm64nx_append_log_line("first frame: renderer end complete");
+#endif
         gfx_display_frame();
+#if defined(__SWITCH__)
+        sm64nx_append_log_line("first frame: display complete");
+#endif
 
         // delay if our framerate is capped
         if (shouldDelay) {
@@ -418,6 +505,9 @@ void *audio_thread(UNUSED void *arg) {
 }
 
 void produce_one_frame(void) {
+#if defined(__SWITCH__)
+    sm64nx_trace_first_frame_stage(1, "first frame: game update begin");
+#endif
 #if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     CTX_EXTENT(CTX_NETWORK, network_update);
 #endif
@@ -425,6 +515,9 @@ void produce_one_frame(void) {
     CTX_EXTENT(CTX_INTERP, patch_interpolations_before);
 
     CTX_EXTENT(CTX_GAME_LOOP, game_loop_one_iteration);
+#if defined(__SWITCH__)
+    sm64nx_trace_first_frame_stage(2, "first frame: game update complete");
+#endif
 
 #if defined(SM64NX_PC_MAIN_ENABLE_LUA)
     CTX_EXTENT(CTX_SMLUA, smlua_update);
@@ -434,8 +527,15 @@ void produce_one_frame(void) {
     if (gAudioThread.state == INVALID) {
         CTX_EXTENT(CTX_AUDIO, buffer_audio);
     }
+#if defined(__SWITCH__)
+    sm64nx_trace_first_frame_stage(3, "first frame: audio complete");
+#endif
 
     CTX_EXTENT(CTX_RENDER, produce_interpolation_frames_and_delay);
+#if defined(__SWITCH__)
+    sm64nx_append_log_line("first frame: produce complete");
+    sSm64NxFirstFrameTraceStage = -1;
+#endif
 }
 
 // used for rendering 2D scenes fullscreen like the loading or crash screens
@@ -501,8 +601,12 @@ void game_deinit(void) {
     smlua_text_utils_shutdown();
     smlua_shutdown();
 #endif
+ #if !defined(__SWITCH__) || defined(SM64NX_ENABLE_MODS)
     mods_shutdown();
+ #endif
+ #if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI)
     djui_shutdown();
+ #endif
     gfx_shutdown();
     gGameInited = false;
 }
@@ -514,12 +618,19 @@ void game_exit(void) {
 }
 
 void* main_game_init(UNUSED void* dummy) {
+#if defined(__SWITCH__)
+    sm64nx_append_log_line("game init: begin");
+#endif
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI)
     // load language
     if (!djui_language_init(configLanguage)) { snprintf(configLanguage, MAX_CONFIG_STRING, "%s", ""); }
+#endif
 
     LOADING_SCREEN_MUTEX(loading_screen_set_segment_text("Loading"));
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DYNOS)
     dynos_gfx_init();
     enable_queued_dynos_packs();
+#endif
 #if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     sync_objects_init_system();
 #endif
@@ -532,12 +643,43 @@ void* main_game_init(UNUSED void* dummy) {
 
     LOADING_SCREEN_MUTEX(loading_screen_set_segment_text("Loading ROM Assets"));
     rom_assets_load();
+#if defined(__SWITCH__)
+    sm64nx_append_log_line("game init: ROM assets loaded");
+    sm64nx_offline_network_init();
+    sm64nx_append_log_line("lua: offline player ready");
+#endif
+#if defined(__SWITCH__) && defined(SM64NX_ENABLE_DJUI_HUD) && !defined(SM64NX_ENABLE_DJUI)
+    djui_unicode_init();
+    sm64nx_append_log_line("lua: HUD Unicode ready");
+#endif
 #if defined(SM64NX_PC_MAIN_ENABLE_LUA)
     smlua_text_utils_init();
 #endif
 
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_MODS)
     mods_init();
     enable_queued_mods();
+#if defined(__SWITCH__)
+    if (mods_get_enabled_count() == 0) {
+        for (u16 i = 0; i < gLocalMods.entryCount; ++i) {
+            gLocalMods.entries[i]->enabled = true;
+        }
+        if (gLocalMods.entryCount != 0) {
+            sm64nx_append_log_line("lua: no explicit mod selection; enabling all local mods");
+        }
+    }
+#endif
+#endif
+#if defined(__SWITCH__) && defined(SM64NX_PC_MAIN_ENABLE_LUA)
+    char lua_status[128];
+    snprintf(lua_status, sizeof(lua_status), "lua: discovered %u mods", (unsigned int) gLocalMods.entryCount);
+    sm64nx_append_log_line(lua_status);
+    mods_activate(&gLocalMods);
+    snprintf(lua_status, sizeof(lua_status), "lua: activating %u mods", (unsigned int) gActiveMods.entryCount);
+    sm64nx_append_log_line(lua_status);
+    smlua_init();
+    sm64nx_append_log_line(gLuaState != NULL ? "lua: runtime initialized" : "lua: runtime initialization failed");
+#endif
     LOADING_SCREEN_MUTEX(
         gCurrLoadingSegment.percentage = 0;
         loading_screen_set_segment_text("Starting Game");
@@ -545,16 +687,29 @@ void* main_game_init(UNUSED void* dummy) {
 
     audio_init();
     sound_init();
+#if defined(__SWITCH__)
+    sm64nx_append_log_line("game init: audio ready");
+#endif
 #if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     network_player_init();
     mumble_init();
 #endif
 
     gGameInited = true;
+#if defined(__SWITCH__)
+    sm64nx_append_log_line("game init: complete");
+#endif
     return NULL;
 }
 
+#if defined(__SWITCH__)
+int sm64nx_game_main(int argc, char *argv[]) {
+#else
 int main(int argc, char *argv[]) {
+#endif
+#if defined(__SWITCH__)
+    sm64nx_append_log_line("game: start");
+#endif
     // handle terminal arguments
     if (!parse_cli_opts(argc, argv)) { return 0; }
 
@@ -580,6 +735,10 @@ int main(int argc, char *argv[]) {
     fs_init(gCLIOpts.savePath[0] ? gCLIOpts.savePath : sys_user_path());
 #endif
 
+#if defined(__SWITCH__)
+    sm64nx_append_log_line("game: filesystem ready");
+#endif
+
     configfile_load();
 
     legacy_folder_handler();
@@ -596,18 +755,32 @@ int main(int argc, char *argv[]) {
 #endif
     }
 
+#if defined(__SWITCH__)
+    sm64nx_append_log_line("game: graphics ready");
+#endif
+
     // render the rom setup screen
     if (!main_rom_handler()) {
+#if defined(__SWITCH__)
+        printf("ERROR: no valid US ROM at %s\n", fs_get_write_path("baserom.us.z64"));
+        return 1;
+#else
         if (!gCLIOpts.hideLoadingScreen) {
             render_rom_setup_screen(); // holds the game load until a valid rom is provided
         } else {
             printf("ERROR: could not find valid vanilla us sm64 rom in game's user folder\n");
             return 0;
         }
+#endif
     }
+
+#if defined(__SWITCH__)
+    sm64nx_append_log_line("game: ROM accepted");
+#endif
 
     // start the thread for setting up the game
     bool threadSuccess = false;
+#if !defined(__SWITCH__)
     if (!gCLIOpts.hideLoadingScreen && !gCLIOpts.headless) {
         if (init_thread_handle(&gLoadingThread, main_game_init, NULL, NULL, 0) == 0) {
             render_loading_screen(); // render the loading screen while the game is setup
@@ -615,23 +788,40 @@ int main(int argc, char *argv[]) {
             destroy_mutex(&gLoadingThread);
         }
     }
+#endif
     if (!threadSuccess) {
         main_game_init(NULL); // failsafe incase threading doesn't work
     }
 
     // initialize sm64 data and controllers
+#if defined(__SWITCH__)
+    sm64nx_append_log_line("game: loop initialization begin");
+#endif
     thread5_game_loop(NULL);
+
+#if defined(__SWITCH__)
+    sm64nx_append_log_line("game: loop initialized");
+#endif
 
     // Initialize the audio thread if possible.
     // init_thread_handle(&gAudioThread, audio_thread, NULL, NULL, 0);
 
+#if defined(__SWITCH__)
+    // No loading screen is created on Switch. Initialize the CPU-side display-list pool
+    // without submitting the incomplete frame produced by rendering_init().
+    config_gfx_pool();
+    sm64nx_append_log_line("game: display-list pool ready");
+#else
     loading_screen_reset();
+#endif
 
-    // initialize djui
+    // Initialize the desktop DJUI layer only when that subsystem is enabled.
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI)
     djui_init();
     djui_unicode_init();
     djui_init_late();
     djui_console_message_dequeue();
+#endif
 
 #if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     show_update_popup();
@@ -687,10 +877,10 @@ int main(int argc, char *argv[]) {
 #endif
         CTX_END(CTX_TOTAL);
 
-#ifdef DEVELOPMENT
+#if defined(DEVELOPMENT) && (!defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI))
         djui_ctx_display_update();
 #endif
-#if defined(SM64NX_PC_MAIN_ENABLE_LUA)
+#if defined(SM64NX_PC_MAIN_ENABLE_LUA) && (!defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI))
         djui_lua_profiler_update();
 #endif
     }

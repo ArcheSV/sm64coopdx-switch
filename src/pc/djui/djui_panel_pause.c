@@ -2,15 +2,21 @@
 #include "djui.h"
 #include "djui_panel.h"
 #include "djui_panel_player.h"
+#if !defined(__SWITCH__)
 #include "djui_panel_dynos.h"
 #include "djui_panel_options.h"
 #include "djui_panel_host.h"
 #include "djui_panel_client_server_settings.h"
+#else
+#include "djui_panel_options.h"
+#endif
 #include "djui_panel_menu.h"
 #include "djui_panel_confirm.h"
 #include "djui_panel_mod_menu.h"
 #include "pc/pc_main.h"
+#if !defined(__SWITCH__)
 #include "pc/network/network.h"
+#endif
 #include "pc/lua/smlua_hooks.h"
 #include "game/object_helpers.h"
 #include "behavior_table.h"
@@ -22,8 +28,12 @@ static void djui_panel_pause_resume(UNUSED struct DjuiBase* caller) {
 }
 
 void djui_panel_pause_quit_yes(UNUSED struct DjuiBase* caller) {
+#if defined(__SWITCH__)
+    djui_panel_shutdown();
+#else
     network_reset_reconnect_and_rehost();
     network_shutdown(true, false, false, false);
+#endif
 }
 
 void djui_panel_pause_disconnect_key_update(int scancode) {
@@ -63,17 +73,21 @@ void djui_panel_pause_create(struct DjuiBase* caller) {
         struct DjuiRect* rect1 = djui_rect_container_create(body, 64);
         {
             djui_button_left_create(&rect1->base, DLANG(PAUSE, PLAYER), DJUI_BUTTON_STYLE_NORMAL, djui_panel_player_create);
+#if !defined(__SWITCH__)
             djui_button_right_create(&rect1->base, DLANG(PAUSE, DYNOS_PACKS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_dynos_create);
+#endif
         }
 
         struct DjuiButton* button3 = djui_button_create(body, DLANG(PAUSE, OPTIONS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_options_create);
         defaultBase = &button3->base;
 
+#if !defined(__SWITCH__)
         if (gNetworkType == NT_SERVER) {
             djui_button_create(body, DLANG(PAUSE, SERVER_SETTINGS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_host_create);
         } else {
             djui_button_create(body, DLANG(PAUSE, SERVER_SETTINGS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_client_server_settings_create);
         }
+#endif
 
         struct Mod* addedMods[MAX_HOOKED_MOD_MENU_ELEMENTS] = { 0 };
         int modCount = 0;
@@ -109,11 +123,13 @@ void djui_panel_pause_create(struct DjuiBase* caller) {
 
         djui_button_create(body, DLANG(PAUSE, RESUME), DJUI_BUTTON_STYLE_NORMAL, djui_panel_pause_resume);
 
+#if !defined(__SWITCH__)
         if (gNetworkType == NT_SERVER) {
             djui_button_create(body, DLANG(PAUSE, STOP_HOSTING), DJUI_BUTTON_STYLE_BACK, djui_panel_pause_quit);
         } else {
             djui_button_create(body, DLANG(PAUSE, DISCONNECT), DJUI_BUTTON_STYLE_BACK, djui_panel_pause_quit);
         }
+#endif
     }
 
     djui_panel_add(caller, panel, defaultBase);

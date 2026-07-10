@@ -10,6 +10,10 @@
 #include "buffers/zbuffer.h"
 #include "engine/level_script.h"
 #include "game_init.h"
+
+#if defined(__SWITCH__)
+#include "sm64nx_platform.h"
+#endif
 #include "main.h"
 #include "memory.h"
 #include "profiler.h"
@@ -598,6 +602,10 @@ void thread5_game_loop(UNUSED void *arg) {
 }
 
 void game_loop_one_iteration(void) {
+#if defined(__SWITCH__)
+    static bool sFirstIterationTrace = true;
+    if (sFirstIterationTrace) { sm64nx_append_log_line("game loop: profiler begin"); }
+#endif
     profiler_log_thread5_time(THREAD5_START);
 
     // if any controllers are plugged in, start read the data for when
@@ -606,13 +614,37 @@ void game_loop_one_iteration(void) {
         //block_until_rumble_pak_free();
         osContStartReadData(&gSIEventMesgQueue);
     }
+#if defined(__SWITCH__)
+    if (sFirstIterationTrace) { sm64nx_append_log_line("game loop: controller DMA complete"); }
+#endif
 
     thread6_rumble_loop(NULL);
+#if defined(__SWITCH__)
+    if (sFirstIterationTrace) { sm64nx_append_log_line("game loop: rumble complete"); }
+#endif
     audio_game_loop_tick();
+#if defined(__SWITCH__)
+    if (sFirstIterationTrace) { sm64nx_append_log_line("game loop: audio tick complete"); }
+#endif
     config_gfx_pool();
+#if defined(__SWITCH__)
+    if (sFirstIterationTrace) { sm64nx_append_log_line("game loop: gfx pool configured"); }
+#endif
     read_controller_inputs();
+#if defined(__SWITCH__)
+    if (sFirstIterationTrace) { sm64nx_append_log_line("game loop: controller input complete"); }
+#endif
+#if defined(__SWITCH__)
+    if (sFirstIterationTrace) { sm64nx_append_log_line("game loop: level script begin"); }
+#endif
     levelCommandAddr = level_script_execute(levelCommandAddr);
+#if defined(__SWITCH__)
+    if (sFirstIterationTrace) { sm64nx_append_log_line("game loop: level script complete"); }
+#endif
     display_and_vsync();
+#if defined(__SWITCH__)
+    if (sFirstIterationTrace) { sm64nx_append_log_line("game loop: display/vsync complete"); }
+#endif
 
     // when debug info is enabled, print the "BUF %d" information.
     if (gShowDebugText) {
@@ -623,4 +655,10 @@ void game_loop_one_iteration(void) {
 
     // custom coop hooks
     rng_position_update();
+#if defined(__SWITCH__)
+    if (sFirstIterationTrace) {
+        sm64nx_append_log_line("game loop: first iteration complete");
+        sFirstIterationTrace = false;
+    }
+#endif
 }

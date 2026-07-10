@@ -142,6 +142,11 @@ void mods_activate(struct Mods* mods) {
         if (mod->enabled) { enabledCount++; }
     }
 
+    if (enabledCount == 0) {
+        mod_cache_save();
+        return;
+    }
+
     // allocate
     gActiveMods.entries = calloc(enabledCount, sizeof(struct Mod*));
     if (gActiveMods.entries == NULL) {
@@ -202,7 +207,9 @@ static void mods_load(struct Mods* mods, char* modsBasePath, UNUSED bool isUserM
     LOADING_SCREEN_MUTEX(snprintf(gCurrLoadingSegment.str, 256, "Generating DynOS Packs In %s Mod Path:\n\\#808080\\%s", isUserModPath ? "User" : "Local", modsBasePath));
 
     // generate bins
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DYNOS)
     dynos_generate_packs(modsBasePath);
+#endif
 
     // sanity check
     if (modsBasePath == NULL) {
@@ -277,7 +284,9 @@ void mods_refresh_local(void) {
 
     char defaultModsPath[SYS_MAX_PATH] = { 0 };
     snprintf(defaultModsPath, SYS_MAX_PATH, "%s/%s", sys_resource_path(), MOD_DIRECTORY);
-    mods_load(&gLocalMods, defaultModsPath, false);
+    if (!hasUserPath || strcmp(defaultModsPath, userModPath) != 0) {
+        mods_load(&gLocalMods, defaultModsPath, false);
+    }
 
     // sort
     mods_sort(&gLocalMods);

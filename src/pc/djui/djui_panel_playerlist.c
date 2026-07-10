@@ -68,7 +68,12 @@ static void playerlist_update_row(u8 i, struct NetworkPlayer *np) {
     djui_base_set_visible(&djuiRow[i]->base, visible);
     djui_base_set_visible(&djuiPingImages[i]->base, configShowPing);
 
+#if defined(__SWITCH__)
+    static u8 sSwitchPlayerTextColor[] = { 255, 255, 255 };
+    u8* rgb = sSwitchPlayerTextColor;
+#else
     u8* rgb = network_get_player_text_color(np->localIndex);
+#endif
     djui_base_set_color(&djuiTextNames[i]->base, rgb[0], rgb[1], rgb[2], 255);
     djui_text_set_text(djuiTextNames[i], np->name);
 

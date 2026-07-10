@@ -2,7 +2,9 @@
 #include "djui_panel.h"
 #include "djui_panel_main.h"
 #include "djui_panel_pause.h"
+#if !defined(__SWITCH__)
 #include "djui_panel_join_message.h"
+#endif
 #include "pc/debuglog.h"
 #include "pc/utils/misc.h"
 #include "sounds.h"
@@ -38,7 +40,9 @@ struct DjuiPanel* djui_panel_add(struct DjuiBase* caller, struct DjuiThreePanel*
     if (sPanelRemoving != NULL) { return NULL; }
     struct DjuiBase* panelBase = &threePanel->base;
     bool firstPanel = (sPanelList == NULL);
+#if !defined(__SWITCH__)
     gDjuiPanelJoinMessageVisible = false;
+#endif
 
     // remember element that triggered this panel add
     if (sPanelList != NULL) {
@@ -133,7 +137,9 @@ void djui_panel_back(void) {
     // play a sound
     play_sound(SOUND_MENU_CLICK_FILE_SELECT, gGlobalSoundSource);
 
+#if !defined(__SWITCH__)
     gDjuiPanelJoinMessageVisible = false;
+#endif
 }
 
 void djui_panel_update(void) {
@@ -221,7 +227,9 @@ void djui_panel_shutdown(void) {
     sPanelRemoving = NULL;
     sMoveAmount = 0;
     gInteractableOverridePad = false;
+#if !defined(__SWITCH__)
     gDjuiPanelJoinMessageVisible = false;
+#endif
     gDjuiPanelMainCreated = false;
     gDjuiPanelPauseCreated = false;
     djui_cursor_set_visible(false);

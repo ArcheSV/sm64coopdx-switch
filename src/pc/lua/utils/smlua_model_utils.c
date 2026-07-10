@@ -495,6 +495,11 @@ u16 smlua_model_util_load(enum ModelExtendedId extId) {
         ? &sModels[extId]
         : &sCustomModels[extId - E_MODEL_MAX];
 
+#if defined(SM64NX_OFFLINE)
+    // Vanilla assets are registered by the Switch model registry as level
+    // scripts load them. Custom DynOS assets are intentionally unavailable.
+    return info->loadedId != UNLOADED_ID ? info->loadedId : MODEL_ERROR_MODEL;
+#else
     u32 id = info->loadedId;
     if (info->isDisplayList) {
         dynos_model_load_dl(&id, MODEL_POOL_SESSION, info->layer, (void*)info->asset);
@@ -502,6 +507,7 @@ u16 smlua_model_util_load(enum ModelExtendedId extId) {
         dynos_model_load_geo(&id, MODEL_POOL_SESSION, (void*)info->asset, true);
     }
     return (u16)id;
+#endif
 }
 
 static void smlua_model_util_unregister_model_id(u32 id, struct ModelUtilsInfo *models, u32 count) {

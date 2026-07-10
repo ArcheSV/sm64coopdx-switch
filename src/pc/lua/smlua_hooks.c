@@ -61,13 +61,17 @@ int smlua_call_hook(lua_State* L, int nargs, int nresults, int errfunc, struct M
     gLuaLastHookMod = activeMod;
     gPcDebug.lastModRun = activeMod;
 
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI)
     lua_profiler_start_counter(activeMod);
+#endif
 
     CTX_BEGIN(CTX_HOOK);
     int rc = smlua_pcall(L, nargs, nresults, errfunc);
     CTX_END(CTX_HOOK);
 
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DJUI)
     lua_profiler_stop_counter(activeMod);
+#endif
 
     gLuaActiveMod = prevActiveMod;
     gLuaActiveModFile = prevActiveModFile;

@@ -6,7 +6,9 @@
 #include "pc/utils/misc.h"
 #include "pc/configfile.h"
 #include "pc/controller/controller_api.h"
+#if !defined(__SWITCH__)
 #include "pc/controller/controller_sdl.h"
+#endif
 
 void djui_panel_controls_value_change(UNUSED struct DjuiBase* caller) {
     controller_reconfigure();
@@ -44,6 +46,11 @@ void djui_panel_controls_create(struct DjuiBase* caller) {
 
         djui_checkbox_create(body, DLANG(CONTROLS, EXTENDED_REPORTS), &configExtendedReports, NULL);
 
+        #if defined(__SWITCH__)
+        char *gamepadChoices[] = { "Nintendo Switch" };
+        configGamepadNumber = 0;
+        djui_selectionbox_create(body, DLANG(CONTROLS, GAMEPAD), gamepadChoices, 1, &configGamepadNumber, NULL);
+        #else
         int numJoys = SDL_NumJoysticks();
         if (numJoys == 0) { numJoys = 1; }
 
@@ -92,6 +99,7 @@ void djui_panel_controls_create(struct DjuiBase* caller) {
         }
 
         free(gamepadChoices);
+        #endif
 
         djui_slider_create(body, DLANG(CONTROLS, DEADZONE), &configStickDeadzone, 0, 100, djui_panel_controls_value_change);
         djui_slider_create(body, DLANG(CONTROLS, RUMBLE_STRENGTH), &configRumbleStrength, 0, 100, djui_panel_controls_value_change);

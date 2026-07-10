@@ -1,0 +1,52 @@
+#include "sm64nx_offline.h"
+
+#include "game/area.h"
+#include "game/hardcoded.h"
+#include "game/level_update.h"
+#include "game/save_file.h"
+#include "pc/configfile.h"
+#include "pc/djui/djui_panel.h"
+#include "pc/utils/misc.h"
+
+extern s16 gChangeLevelTransition;
+
+struct ServerSettings gServerSettings = {
+    .playerInteractions = PLAYER_INTERACTIONS_SOLID,
+    .bouncyLevelBounds = BOUNCY_LEVEL_BOUNDS_OFF,
+    .pvpType = PLAYER_PVP_CLASSIC,
+    .stayInLevelAfterStar = STAR_LEAVE_LEVEL,
+    .playerKnockbackStrength = 25,
+    .skipIntro = FALSE,
+    .bubbleDeath = TRUE,
+    .enablePlayersInLevelDisplay = FALSE,
+    .enablePlayerList = FALSE,
+    .headlessServer = FALSE,
+    .nametags = FALSE,
+    .maxPlayers = 1,
+    .pauseAnywhere = FALSE,
+};
+
+struct NametagsSettings gNametagsSettings = {
+    .showHealth = false,
+    .showSelfTag = false,
+};
+
+// The Switch target has no desktop update service, so the real DJUI main
+// panel should always display its version label instead of an update prompt.
+bool gUpdateMessage = false;
+
+void sm64nx_offline_start_game(void) {
+    stop_demo(NULL);
+    djui_panel_shutdown();
+
+    if (configHostSaveSlot < 1 || configHostSaveSlot > NUM_SAVE_FILES) {
+        configHostSaveSlot = 1;
+    }
+    gCurrSaveFileNum = (s16) configHostSaveSlot;
+
+    update_all_mario_stars();
+    sm64nx_offline_network_init();
+    fake_lvl_init_from_save_file();
+    gChangeLevelTransition = gLevelValues.entryLevel;
+    play_transition(WARP_TRANSITION_FADE_INTO_STAR, 0x14, 0x00, 0x00, 0x00);
+}

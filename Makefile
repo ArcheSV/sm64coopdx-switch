@@ -30,6 +30,12 @@ LUA_UNSAFE ?= 0
 # Build for the N64 (turn this off for ports)
 TARGET_N64 = 0
 
+# Build for Nintendo Switch homebrew through devkitA64/libnx.
+TARGET_SWITCH ?= 0
+# Diagnostic only: permits linking an ELF with text relocations so their source
+# can be inspected. Production Switch builds must leave this disabled.
+SWITCH_ALLOW_TEXTRELOCS ?= 0
+
 # Build and optimize for Raspberry Pi(s)
 TARGET_RPI ?= 0
 
@@ -129,6 +135,20 @@ ifeq ($(HOST_OS),Linux)
     #Rasberry Pi zero, 2, 3, etc
     TARGET_RPI = 1
   endif
+endif
+
+ifeq ($(TARGET_SWITCH),1)
+  WINDOWS_BUILD := 0
+  OSX_BUILD := 0
+  TARGET_ARCH := armv8-a
+  TARGET_BITS := 0
+  CROSS ?= aarch64-none-elf-
+  DISCORD_SDK := 0
+  COOPNET := 0
+  UPDATER := 0
+  HANDHELD := 1
+  SWITCH_INCLUDE_DIRS := $(DEVKITPRO)/libnx/include $(DEVKITPRO)/portlibs/switch/include ports/switch/platform/include
+  DEFINES += __SWITCH__=1
 endif
 
 # MXE overrides
@@ -456,6 +476,11 @@ ifeq ($(TARGET_RK3588),1)
   EXE := $(BUILD_DIR)/sm64coopdx.arm
 endif
 
+ifeq ($(TARGET_SWITCH),1)
+  BUILD_DIR := $(BUILD_DIR_BASE)/$(VERSION)_switch
+  EXE := $(BUILD_DIR)/sm64coopdx-switch.elf
+endif
+
 ELF            := $(BUILD_DIR)/$(TARGET).elf
 LIBULTRA       := $(BUILD_DIR)/libultra.a
 LD_SCRIPT      := sm64.ld
@@ -478,6 +503,13 @@ endif
 
 SRC_DIRS += src/pc/mumble
 
+ifeq ($(TARGET_SWITCH),1)
+  SRC_DIRS := src src/engine src/game src/audio src/menu src/buffers actors levels bin data assets asm lib sound
+  SRC_DIRS += src/pc src/pc/gfx src/pc/audio src/pc/controller src/pc/fs src/pc/fs/packtypes src/pc/utils src/pc/utils/miniz
+  SRC_DIRS += src/pc/lua src/pc/lua/utils src/pc/mods src/pc/djui
+  SRC_DIRS += ports/switch/platform/source
+endif
+
 ULTRA_SRC_DIRS := lib/src lib/src/math lib/asm lib/data
 ULTRA_BIN_DIRS := lib/bin
 
@@ -498,6 +530,43 @@ ULTRA_C_FILES     := $(foreach dir,$(ULTRA_SRC_DIRS),$(wildcard $(dir)/*.c))
 GODDARD_C_FILES   := $(foreach dir,$(GODDARD_SRC_DIRS),$(wildcard $(dir)/*.c))
 ULTRA_S_FILES     := $(foreach dir,$(ULTRA_SRC_DIRS),$(wildcard $(dir)/*.s))
 GENERATED_C_FILES := $(BUILD_DIR)/assets/mario_anim_data.c $(BUILD_DIR)/assets/demo_data.c
+
+ifeq ($(TARGET_SWITCH),1)
+  C_FILES := $(filter-out \
+    src/pc/platform.c \
+    src/pc/thread.c \
+    src/pc/update_checker.c \
+    src/pc/crash_handler.c \
+    src/pc/nametags.c \
+    src/pc/chat_commands.c \
+    src/pc/audio/audio_sdl.c \
+    src/pc/controller/controller_bind_mapping.c \
+    src/pc/controller/controller_sdl.c \
+    src/pc/controller/controller_keyboard.c \
+    src/pc/controller/controller_mouse.c \
+    src/pc/gfx/gfx_sdl.c \
+    src/pc/gfx/gfx_opengl.c \
+    src/pc/djui/djui_lobby_entry.c \
+    src/pc/djui/djui_panel_client_server_settings.c \
+    src/pc/djui/djui_panel_dynos.c \
+    src/pc/djui/djui_panel_host_message.c \
+    src/pc/djui/djui_panel_join.c \
+    src/pc/djui/djui_panel_join_direct.c \
+    src/pc/djui/djui_panel_join_lobbies.c \
+    src/pc/djui/djui_panel_join_message.c \
+    src/pc/djui/djui_panel_join_private.c \
+    src/pc/djui/djui_panel_rules.c, \
+    $(C_FILES))
+  C_FILES += src/pc/network/version.c
+  # Keep DynOS packs disabled for now, but use its standalone C++ map backend
+  # for interpolation and Lua/DJUI lookup tables.
+  CPP_FILES := \
+    src/pc/mods/mod_fs.cpp \
+    src/pc/mods/mod_storage.cpp \
+    data/dynos_cmap.cpp \
+    data/dynos_mgr_builtin_tex.cpp \
+    ports/switch/platform/source/sm64nx_dynos_compat.cpp
+endif
 
 #ifeq ($(TARGET_N64),0)
 #  GENERATED_C_FILES += $(addprefix $(BUILD_DIR)/bin/,$(addsuffix _skybox.c,$(notdir $(basename $(wildcard textures/skyboxes/*.png)))))
@@ -540,6 +609,15 @@ O_FILES := $(foreach file,$(C_FILES),$(BUILD_DIR)/$(file:.c=.o)) \
            $(foreach file,$(CPP_FILES),$(BUILD_DIR)/$(file:.cpp=.o)) \
            $(foreach file,$(S_FILES),$(BUILD_DIR)/$(file:.s=.o)) \
            $(foreach file,$(GENERATED_C_FILES),$(file:.c=.o))
+
+ifeq ($(TARGET_SWITCH),1)
+  SWITCH_SHADER_DIR := $(BUILD_DIR)/ports/switch/platform/shaders
+  SWITCH_SHADER_NAMES := color_fsh texture_fsh triangle_vsh vbo_color_vsh vbo_texture_vsh
+  SWITCH_SHADER_FILES := $(addsuffix .dksh,$(addprefix $(SWITCH_SHADER_DIR)/,$(SWITCH_SHADER_NAMES)))
+  SWITCH_SHADER_O_FILES := $(addsuffix .o,$(SWITCH_SHADER_FILES))
+  SWITCH_RUNTIME_O_FILES := $(filter-out $(BUILD_DIR)/ports/switch/platform/source/%.o $(SWITCH_SHADER_O_FILES),$(O_FILES))
+  O_FILES += $(SWITCH_SHADER_O_FILES)
+endif
 
 ULTRA_O_FILES := $(foreach file,$(ULTRA_S_FILES),$(BUILD_DIR)/$(file:.s=.o)) \
                  $(foreach file,$(ULTRA_C_FILES),$(BUILD_DIR)/$(file:.c=.o))
@@ -705,6 +783,12 @@ endif
 
 
 INCLUDE_DIRS := include $(BUILD_DIR) $(BUILD_DIR)/include src .
+ifeq ($(TARGET_SWITCH),1)
+  ifeq ($(strip $(SWITCH_LUA_ROOT)),)
+    $(error SWITCH_LUA_ROOT must point to a source-built Lua 5.3.6 root)
+  endif
+  INCLUDE_DIRS += $(SWITCH_INCLUDE_DIRS) $(SWITCH_SHADER_DIR)
+endif
 ifeq ($(TARGET_N64),1)
   INCLUDE_DIRS += include/libc
 else
@@ -971,6 +1055,30 @@ ifeq ($(OSX_BUILD),0)
   LDFLAGS += -latomic
 endif
 
+ifeq ($(TARGET_SWITCH),1)
+  CC := $(CROSS)gcc
+  CXX := $(CROSS)g++
+  AS := $(CROSS)as
+  AR := $(CROSS)ar
+  LD := $(CC)
+  CPP := $(CROSS)cpp
+  OBJCOPY := $(CROSS)objcopy
+  OBJDUMP := $(CROSS)objdump
+  SWITCH_LUA_CFLAGS := -I"$(SWITCH_LUA_ROOT)/src"
+  TARGET_CFLAGS := -D_LANGUAGE_C -D__SWITCH__ -DSM64NX_ENABLE_LUA=1 -DSM64NX_ENABLE_MODS=1 -DSM64NX_ENABLE_HMAP=1 -DSM64NX_ENABLE_DJUI=1 -DSM64NX_ENABLE_DJUI_HUD=1 $(EXTRA_CFLAGS)
+  CC_CHECK_CFLAGS := -fsyntax-only -std=gnu11 -Wall -Wextra $(SWITCH_LUA_CFLAGS) $(DEF_INC_CFLAGS) $(TARGET_CFLAGS)
+  CFLAGS := $(OPT_FLAGS) -std=gnu11 -ffunction-sections -fdata-sections -fPIE -fno-strict-aliasing -fwrapv $(SWITCH_LUA_CFLAGS) $(DEF_INC_CFLAGS) $(TARGET_CFLAGS)
+  CXXFLAGS := $(OPT_FLAGS) -std=gnu++17 -ffunction-sections -fdata-sections -fPIE -fno-strict-aliasing -fwrapv $(SWITCH_LUA_CFLAGS) $(DEF_INC_CFLAGS) $(TARGET_CFLAGS) -fno-rtti
+  ASFLAGS := -march=armv8-a+crc+crypto $(foreach i,$(INCLUDE_DIRS),-I$(i))
+  LDFLAGS := -specs=$(DEVKITPRO)/libnx/switch.specs -Wl,--gc-sections -Wl,-Map,$(BUILD_DIR)/sm64coopdx-switch.map -L$(DEVKITA64)/aarch64-none-elf/lib/pic -L$(DEVKITPRO)/portlibs/switch/lib -L$(DEVKITPRO)/libnx/lib -L"$(SWITCH_LUA_ROOT)/src" -l:liblua.a -lstdc++ -ldeko3dd -lm -lnx
+  ifeq ($(SWITCH_ALLOW_TEXTRELOCS),1)
+    LDFLAGS += -Wl,-z,notext
+  endif
+
+  $(SWITCH_RUNTIME_O_FILES): CFLAGS += -include ports/switch/platform/include/sm64nx_offline.h
+  $(SWITCH_RUNTIME_O_FILES): CC_CHECK_CFLAGS += -include ports/switch/platform/include/sm64nx_offline.h
+endif
+
 #==============================================================================#
 # Extra CC Flags                                                               #
 #==============================================================================#
@@ -1120,6 +1228,21 @@ endef
 #all: $(ROM)
 all: $(EXE)
 
+ifeq ($(TARGET_SWITCH),1)
+NACP := $(BUILD_DIR)/sm64coopdx-switch.nacp
+NRO := $(BUILD_DIR)/sm64coopdx-switch.nro
+
+all: $(NRO)
+
+$(NACP):
+	@mkdir -p $(dir $@)
+	@nacptool --create "SM64CoopDX Switch" "ArcheSV" "0.0.1" $@
+
+$(NRO): $(EXE) $(NACP)
+	@elf2nro $< $@ --nacp=$(NACP)
+	@echo built ... $(notdir $@)
+endif
+
 ifeq ($(WINDOWS_BUILD),1)
 MAPFILE = $(BUILD_DIR)/coop.map
 exemap: $(EXE)
@@ -1221,6 +1344,11 @@ else
 endif
 
 ALL_DIRS := $(BUILD_DIR) $(addprefix $(BUILD_DIR)/,$(SRC_DIRS) $(GODDARD_SRC_DIRS) $(ULTRA_SRC_DIRS) $(ULTRA_BIN_DIRS) $(BIN_DIRS) $(TEXTURE_DIRS) $(TEXT_DIRS) $(SOUND_SAMPLE_DIRS) $(addprefix levels/,$(LEVEL_DIRS)) rsp include) $(MIO0_DIR) $(addprefix $(MIO0_DIR)/,$(VERSION)) $(SOUND_BIN_DIR) $(SOUND_BIN_DIR)/sequences/$(VERSION)
+
+ifeq ($(TARGET_SWITCH),1)
+  # Explicit offline support sources live outside the reduced Switch SRC_DIRS.
+  ALL_DIRS += $(BUILD_DIR)/src/pc/djui $(BUILD_DIR)/src/pc/lua/utils $(BUILD_DIR)/src/pc/network
+endif
 
 # Make sure build directory exists before compiling anything
 DUMMY != mkdir -p $(ALL_DIRS)
@@ -1389,10 +1517,15 @@ $(GLOBAL_ASM_DEP).$(NON_MATCHING):
 #==============================================================================#
 
 # Compile C++ code
+CPP_COMPILE_FLAGS = $(CFLAGS)
+ifeq ($(TARGET_SWITCH),1)
+  CPP_COMPILE_FLAGS = $(CXXFLAGS)
+endif
+
 $(BUILD_DIR)/%.o: %.cpp
 	$(call print,Compiling:,$<,$@)
-	$(V)$(CXX) $(PROF_FLAGS) -fsyntax-only $(EXTRA_CPP_FLAGS) $(EXTRA_CPP_INCLUDES) $(CFLAGS) -MMD -MP -MT $@ -MF $(BUILD_DIR)/$*.d $<
-	$(V)$(CXX) $(PROF_FLAGS) -c $(EXTRA_CPP_FLAGS) $(EXTRA_CPP_INCLUDES) $(CFLAGS) -o $@ $<
+	$(V)$(CXX) $(PROF_FLAGS) -fsyntax-only $(EXTRA_CPP_FLAGS) $(EXTRA_CPP_INCLUDES) $(CPP_COMPILE_FLAGS) -MMD -MP -MT $@ -MF $(BUILD_DIR)/$*.d $<
+	$(V)$(CXX) $(PROF_FLAGS) -c $(EXTRA_CPP_FLAGS) $(EXTRA_CPP_INCLUDES) $(CPP_COMPILE_FLAGS) -o $@ $<
 
 # Compile C code
 $(BUILD_DIR)/%.o: %.c
@@ -1473,6 +1606,23 @@ endif
 $(BUILD_DIR)/$(LD_SCRIPT): $(LD_SCRIPT)
 	$(call print,Preprocessing linker script:,$<,$@)
 	$(V)$(CPP) $(PROF_FLAGS) $(CPPFLAGS) -DBUILD_DIR=$(BUILD_DIR) -MMD -MP -MT $@ -MF $@.d -o $@ $<
+
+ifeq ($(TARGET_SWITCH),1)
+$(SWITCH_SHADER_DIR)/%_vsh.dksh: ports/switch/platform/shaders/%_vsh.glsl
+	@mkdir -p $(dir $@)
+	@uam -s vert -o $@ $<
+
+$(SWITCH_SHADER_DIR)/%_fsh.dksh: ports/switch/platform/shaders/%_fsh.glsl
+	@mkdir -p $(dir $@)
+	@uam -s frag -o $@ $<
+
+$(SWITCH_SHADER_DIR)/%.dksh.o: $(SWITCH_SHADER_DIR)/%.dksh
+	@bin2s -a 8 -H $(SWITCH_SHADER_DIR)/$*_dksh.h $< > $(SWITCH_SHADER_DIR)/$*.dksh.s
+	@$(CC) -x assembler-with-cpp $(ASFLAGS) -c $(SWITCH_SHADER_DIR)/$*.dksh.s -o $@
+	@rm -f $(SWITCH_SHADER_DIR)/$*.dksh.s
+
+$(BUILD_DIR)/ports/switch/platform/source/sm64nx_gfx.o: $(SWITCH_SHADER_O_FILES)
+endif
 
 # Assemble assembly code
 $(BUILD_DIR)/%.o: %.s

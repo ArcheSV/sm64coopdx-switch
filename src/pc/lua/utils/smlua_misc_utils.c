@@ -100,20 +100,36 @@ void djui_reset_popup_disabled_override(void) {
 }
 
 bool djui_is_playerlist_open(void) {
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_DJUI)
+    return false;
+#else
     return gDjuiPlayerList->base.visible;
+#endif
 }
 
 bool djui_attempting_to_open_playerlist(void) {
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_DJUI)
+    return false;
+#else
     return gAttemptingToOpenPlayerlist;
+#endif
 }
 
 u8 djui_get_playerlist_page_index(void) {
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_DJUI)
+    return 0;
+#else
     extern u8 sPageIndex;
     return sPageIndex;
+#endif
 }
 
 bool djui_is_chatbox_open(void) {
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_DJUI)
+    return false;
+#else
     return gDjuiChatBox->chatInput->base.visible;
+#endif
 }
 
 enum DjuiFontType djui_menu_get_font(void) {
@@ -121,7 +137,11 @@ enum DjuiFontType djui_menu_get_font(void) {
 }
 
 struct DjuiTheme* djui_menu_get_theme(void) {
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_DJUI)
+    return NULL;
+#else
     return gDjuiThemes[configDjuiTheme];
+#endif
 }
 
 bool djui_is_playerlist_ping_visible(void) {

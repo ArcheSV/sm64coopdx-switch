@@ -161,6 +161,7 @@ void mod_activate(struct Mod* mod) {
             mod_cache_update(mod, file);
         }
 
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DYNOS)
         if (path_ends_with(file->relativePath, ".bin")) {
             mod_activate_bin(mod, file);
         }
@@ -176,6 +177,7 @@ void mod_activate(struct Mod* mod) {
         if (path_ends_with(file->relativePath, ".tex")) {
             mod_activate_tex(file);
         }
+#endif
     }
 }
 

@@ -204,9 +204,11 @@ static void djui_panel_player_active_palette_export(UNUSED struct DjuiBase* call
 
 static void (*sSavedDestroy)(struct DjuiBase*);
 static void djui_panel_player_edit_palette_destroy(struct DjuiBase* caller) {
+    #if !defined(__SWITCH__)
     if (gNetworkType != NT_NONE) {
         network_send_player_settings();
     }
+    #endif
 
     sColorRect = NULL;
     gDjuiPaletteToggle = NULL;
@@ -426,9 +428,11 @@ static void djui_panel_player_name_on_focus_end(struct DjuiBase* caller) {
     snprintf(configPlayerName, MAX_CONFIG_STRING, "%s", inputbox1->buffer);
     djui_inputbox_set_text_color(inputbox1, textColor->r, textColor->g, textColor->b, textColor->a);
 
+    #if !defined(__SWITCH__)
     if (gNetworkType != NT_NONE) {
         network_send_player_settings();
     }
+    #endif
     djui_inputbox_on_focus_end(&inputbox1->base);
 }
 
@@ -454,11 +458,15 @@ static void djui_panel_player_value_changed(UNUSED struct DjuiBase* caller) {
     if (gNetworkPlayers[0].overrideModelIndex == gNetworkPlayers[0].modelIndex) { gNetworkPlayers[0].overrideModelIndex = configPlayerModel; }
 
     gNetworkPlayers[0].modelIndex = configPlayerModel;
+    #if !defined(__SWITCH__)
     network_player_update_model(0);
+    #endif
 
+    #if !defined(__SWITCH__)
     if (gNetworkType != NT_NONE) {
         network_send_player_settings();
     }
+    #endif
 }
 
 static void djui_panel_player_update_preset_palette(UNUSED struct DjuiBase* caller) {
@@ -466,9 +474,11 @@ static void djui_panel_player_update_preset_palette(UNUSED struct DjuiBase* call
     configPlayerPalette = gPresetPalettes[sPalettePresetIndex - 1].palette;
     djui_panel_player_edit_palette_update_palette_display();
 
+    #if !defined(__SWITCH__)
     if (gNetworkType != NT_NONE) {
         network_send_player_settings();
     }
+    #endif
 }
 
 static void djui_panel_player_destroy(UNUSED struct DjuiBase* caller) {

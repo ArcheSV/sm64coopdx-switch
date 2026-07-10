@@ -12,7 +12,9 @@
 #include "djui_panel_host.h"
 #include "djui_panel_host_mods.h"
 #include "djui_panel_pause.h"
+#if !defined(__SWITCH__)
 #include "pc/thread.h"
+#endif
 
 #define DJUI_MOD_PANEL_WIDTH (410.0f + (16 * 2.0f))
 #define MOD_CATEGORY_ALL 0
@@ -29,7 +31,9 @@ static struct DjuiInputbox* sSearchInputbox = NULL;
 static unsigned int sSelectedCategory = MOD_CATEGORY_ALL;
 static bool sWarned = false;
 
+#if !defined(__SWITCH__)
 struct ThreadHandle gModRefreshThread = { 0 };
+#endif
 
 struct ModCategory sCategories[] = {
     // lang key, mod category
@@ -189,12 +193,15 @@ void djui_panel_host_mods_add_mods(struct DjuiBase* layoutBase) {
 }
 
 static void djui_panel_rebuild_mods_list(UNUSED struct DjuiBase* caller) {
+#if !defined(__SWITCH__)
     if (gModRefreshThread.state == RUNNING) { return; }
+#endif
     djui_base_destroy_children(&sModLayout->base);
     djui_panel_host_mods_add_mods(&sModLayout->base);
     djui_paginated_calculate_height(sModPaginated);
 }
 
+#if !defined(__SWITCH__)
 static void* threaded_mod_refresh(UNUSED void* unused) {
     mods_refresh_local();
 
@@ -211,8 +218,16 @@ static void* threaded_mod_refresh(UNUSED void* unused) {
 
     return NULL;
 }
+#endif
 
 static void djui_panel_menu_refresh(UNUSED struct DjuiBase* base) {
+#if defined(__SWITCH__)
+    // Local SD storage is synchronous on the current Switch target. Refresh
+    // the list in place instead of depending on the desktop pthread wrapper.
+    mods_refresh_local();
+    mods_update_selectable();
+    djui_panel_rebuild_mods_list(NULL);
+#else
     djui_base_destroy_children(&sModLayout->base);
     if (init_thread_handle(&gModRefreshThread, threaded_mod_refresh, NULL, NULL, 0) == 0) {
         djui_text_set_text(sRefreshButton->text, DLANG(LOBBIES, REFRESHING));
@@ -222,8 +237,10 @@ static void djui_panel_menu_refresh(UNUSED struct DjuiBase* base) {
     } else {
         threaded_mod_refresh(NULL);
     }
+#endif
 }
 
+#if !defined(__SWITCH__)
 static void djui_mod_website_open(UNUSED struct DjuiBase* caller) {
     open_url("https://mods.sm64coopdx.com/mods/");
 }
@@ -231,6 +248,7 @@ static void djui_mod_website_open(UNUSED struct DjuiBase* caller) {
 static void djui_mod_folder_open(UNUSED struct DjuiBase* caller) {
     open_folder(fs_get_write_path("/mods"));
 }
+#endif
 
 void djui_panel_host_mods_create(struct DjuiBase* caller) {
 
@@ -259,17 +277,21 @@ void djui_panel_host_mods_create(struct DjuiBase* caller) {
 
         if (gNetworkType == NT_NONE) {
             struct DjuiRect* rect1 = djui_rect_container_create(body, 45);
+#if !defined(__SWITCH__)
             struct DjuiRect* rect2 = djui_rect_container_create(body, 45);
+#endif
             {
                 sBackButton = djui_button_left_create(&rect1->base, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
                 sRefreshButton = djui_button_right_create(&rect1->base, DLANG(LOBBIES, REFRESH), DJUI_BUTTON_STYLE_NORMAL, djui_panel_menu_refresh);
                 djui_base_set_size(&sBackButton->base, 0.485f, 45);
                 djui_base_set_size(&sRefreshButton->base, 0.485f, 45);
 
+#if !defined(__SWITCH__)
                 struct DjuiButton* button1 = djui_button_left_create(&rect2->base, DLANG(HOST_MODS, BROWSE_MODS), DJUI_BUTTON_STYLE_NORMAL, djui_mod_website_open);
                 struct DjuiButton* button2 = djui_button_right_create(&rect2->base, DLANG(HOST_MODS, OPEN_MOD_FOLDER), DJUI_BUTTON_STYLE_NORMAL, djui_mod_folder_open);
                 djui_base_set_size(&button1->base, 0.485f, 45);
                 djui_base_set_size(&button2->base, 0.485f, 45);
+#endif
             }
         } else {
             djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);

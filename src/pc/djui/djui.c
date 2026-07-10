@@ -3,8 +3,10 @@
 #include "djui_panel_main.h"
 #include "djui_panel_language.h"
 #include "djui_panel_pause.h"
+#if !defined(__SWITCH__)
 #include "djui_panel_join.h"
 #include "djui_panel_join_message.h"
+#endif
 #include "djui_panel_confirm.h"
 #include "djui_ctx_display.h"
 #include "djui_fps_display.h"
@@ -149,8 +151,12 @@ void djui_connect_menu_open(void) {
     djui_panel_shutdown();
     gDjuiInMainMenu = true;
     djui_panel_main_create(NULL);
+#if defined(__SWITCH__)
+    djui_popup_create("Online multiplayer is not available on Switch yet.", 2);
+#else
     djui_panel_join_create(NULL);
     djui_panel_join_message_create(NULL);
+#endif
 }
 
 static void djui_update_game(UNUSED struct DjuiBase *caller) {

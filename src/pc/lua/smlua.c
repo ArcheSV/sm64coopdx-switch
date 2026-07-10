@@ -14,6 +14,9 @@
 #include "pc/lua/utils/smlua_anim_utils.h"
 #include "pc/djui/djui.h"
 #include "pc/fs/fmem.h"
+#if defined(__SWITCH__)
+#include "ports/switch/platform/include/sm64nx_platform.h"
+#endif
 
 lua_State* gLuaState = NULL;
 u8 gLuaInitializingScript = 0;
@@ -30,8 +33,12 @@ void smlua_mod_error(void) {
     if (mod == NULL) { return; }
     char txt[255] = { 0 };
     snprintf(txt, 254, "'%s\\#ff0000\\' has script errors!", mod->name);
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_DJUI)
+    sm64nx_append_log_line(txt);
+#else
     static const struct DjuiColor color = { 255, 0, 0, 255 };
     djui_lua_error(txt, color);
+#endif
 }
 
 bool smlua_mod_warning(bool once) {
@@ -44,8 +51,12 @@ bool smlua_mod_warning(bool once) {
     if (once) { mod->showedScriptWarning = true; }
     char txt[255] = { 0 };
     snprintf(txt, 254, "'%s\\#ffe600\\' has script warnings!", mod->name);
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_DJUI)
+    sm64nx_append_log_line(txt);
+#else
     static const struct DjuiColor color = { 255, 230, 0, 255 };
     djui_lua_error(txt, color);
+#endif
     return true;
 }
 
@@ -317,6 +328,12 @@ void smlua_init(void) {
 
     gLuaState = luaL_newstate();
     lua_State* L = gLuaState;
+    if (L == NULL) {
+#if defined(__SWITCH__)
+        sm64nx_append_log_line("lua: luaL_newstate failed");
+#endif
+        return;
+    }
 
     // load libraries
     luaopen_base(L);
@@ -332,6 +349,16 @@ void smlua_init(void) {
     luaL_requiref(L, "coroutine", luaopen_coroutine, 1);
     luaL_requiref(L, "utf8", luaopen_utf8, 1);
 
+#if defined(__SWITCH__)
+    const s32 selfTestTop = lua_gettop(L);
+    const int selfTestRc = luaL_loadstring(L, "return _VERSION, 6 * 7") || lua_pcall(L, 0, 2, 0);
+    const bool selfTestOk = selfTestRc == LUA_OK &&
+                            strcmp(lua_tostring(L, -2), "Lua 5.3") == 0 &&
+                            lua_tointeger(L, -1) == 42;
+    sm64nx_append_log_line(selfTestOk ? "lua: VM self-test passed" : "lua: VM self-test failed");
+    lua_settop(L, selfTestTop);
+#endif
+
     smlua_bind_hooks();
     smlua_bind_cobject();
     smlua_bind_functions();
@@ -343,6 +370,30 @@ void smlua_init(void) {
     smlua_exec_str(gSmluaConstants);
 
     smlua_cobject_init_globals();
+#if defined(__SWITCH__)
+    const s32 apiTestTop = lua_gettop(L);
+    const char *apiTest =
+        "assert(type(djui_hud_print_text) == 'function'); "
+        "assert(network_is_server()); "
+        "local t = get_texture_info('texture_hud_char_coin'); "
+        "assert(t and t.width == 16 and t.height == 16); "
+        "local g = gfx_create('__sm64nx_self_test', 2); "
+        "assert(g and gfx_get_length(g) == 2); "
+        "gfx_delete(g); return true";
+    int apiTestRc = luaL_loadstring(L, apiTest);
+    if (apiTestRc == LUA_OK) {
+        apiTestRc = lua_pcall(L, 0, 1, 0);
+    }
+    if (apiTestRc == LUA_OK && lua_toboolean(L, -1)) {
+        sm64nx_append_log_line("lua: bound API self-test passed");
+    } else {
+        char apiTestError[384];
+        snprintf(apiTestError, sizeof(apiTestError), "lua: bound API self-test failed: %.330s",
+                 lua_tostring(L, -1) != NULL ? lua_tostring(L, -1) : "unknown error");
+        sm64nx_append_log_line(apiTestError);
+    }
+    lua_settop(L, apiTestTop);
+#endif
     smlua_model_util_initialize();
 
     // load scripts
