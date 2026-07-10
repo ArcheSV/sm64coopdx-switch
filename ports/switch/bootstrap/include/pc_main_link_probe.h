@@ -1,0 +1,16 @@
+#pragma once
+
+#include <stdbool.h>
+
+typedef struct Sm64NxPcStartupProbeStatus {
+    bool link_ok;
+    bool cli_parse_ok;
+    bool backend_select_ok;
+    bool window_api_ok;
+    bool render_api_ok;
+    bool audio_api_ok;
+    bool audio_init_ok;
+} Sm64NxPcStartupProbeStatus;
+
+bool sm64nx_pc_main_link_probe(void);
+Sm64NxPcStartupProbeStatus sm64nx_pc_main_pre_rom_probe(void);

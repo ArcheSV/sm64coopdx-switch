@@ -2,10 +2,14 @@
 #include "lib/src/osContInternal.h"
 #include "macros.h"
 
+#if defined(__SWITCH__)
+#include "sm64nx_controller_api.h"
+#else
 #include "../configfile.h"
 
 #include "controller_keyboard.h"
 #include "controller_sdl.h"
+#endif
 
 // Analog camera movement by Pathétique (github.com/vrmiguel), y0shin and Mors
 // Contribute or communicate bugs at github.com/vrmiguel/sm64-analog-camera
@@ -13,8 +17,12 @@
 // moved these from sdl controller implementations
 
 static struct ControllerAPI *controller_implementations[] = {
+#if defined(__SWITCH__)
+    &controller_switch,
+#else
     &controller_sdl,
     &controller_keyboard,
+#endif
 };
 
 s32 osContInit(UNUSED OSMesgQueue *mq, u8 *controllerBits, UNUSED OSContStatus *status) {
@@ -27,14 +35,22 @@ s32 osContInit(UNUSED OSMesgQueue *mq, u8 *controllerBits, UNUSED OSContStatus *
 s32 osMotorStart(UNUSED void *pfs) {
     // Since rumble stops by osMotorStop, its duration is not nessecary.
     // Set it to 5 seconds and hope osMotorStop() is called in time.
+#if defined(__SWITCH__)
+    controller_rumble_play(1.0f, 5.0f);
+#else
     if (configRumbleStrength)
         controller_rumble_play(configRumbleStrength / 100.0f, 5.0f);
+#endif
     return 0;
 }
 
 s32 osMotorStop(UNUSED void *pfs) {
+#if defined(__SWITCH__)
+    controller_rumble_stop();
+#else
     if (configRumbleStrength)
         controller_rumble_stop();
+#endif
     return 0;
 }
 

@@ -9,7 +9,7 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libnx/switch_rules
 
-TARGET      := sm64coopdx-switch-smoke
+TARGET      := sm64coopdx-switch
 BUILD       := build
 SOURCES     := source platform/source sm64coopdx/src/pc/fs
 DATA        := data

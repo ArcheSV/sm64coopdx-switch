@@ -7,15 +7,21 @@ extern "C" {
 
 #include "gfx/gfx_pc.h"
 
+#if defined(__SWITCH__)
+#include "sm64nx_audio.h"
+#include "sm64nx_gfx.h"
+#else
 #include "gfx/gfx_opengl.h"
 #include "gfx/gfx_direct3d11.h"
 
 #include "gfx/gfx_dxgi.h"
 #include "gfx/gfx_sdl.h"
+#include "audio/audio_sdl.h"
+#endif
+
 #include "gfx/gfx_dummy.h"
 
 #include "audio/audio_api.h"
-#include "audio/audio_sdl.h"
 #include "audio/audio_null.h"
 
 #ifdef GIT_HASH

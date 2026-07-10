@@ -3,7 +3,11 @@
 
 #include <stdio.h>
 #include <time.h>
+#include <string.h>
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_NETWORK)
+#define DEBUGLOG_HAS_NETWORK 1
 #include "pc/network/network.h"
+#endif
 #include "pc/djui/djui_console.h"
 
 static void _debuglog_print_timestamp(void) {
@@ -19,7 +23,11 @@ static void _debuglog_print_timestamp(void) {
 }
 
 static void _debuglog_print_network_type(void) {
+#if defined(DEBUGLOG_HAS_NETWORK)
     printf(" [%02d] ", (gNetworkPlayerLocal != NULL) ? gNetworkPlayerLocal->globalIndex : -1);
+#else
+    printf(" [--] ");
+#endif
 }
 
 static void _debuglog_print_log_type(const char* logType) {

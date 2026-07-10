@@ -10,7 +10,9 @@
 #include <math.h>
 #include <limits.h>
 #include <dirent.h>
+#if !defined(__SWITCH__)
 #include <SDL2/SDL.h>
+#endif
 #ifdef __cplusplus
 #include <new>
 #include <utility>

@@ -1,0 +1,27 @@
+#include "pc_main_link_probe.h"
+
+#define main sm64nx_disabled_pc_main
+#include "pc/pc_main.c"
+#undef main
+
+bool sm64nx_pc_main_link_probe(void) {
+    return !gGameInited && !gGfxInited;
+}
+
+Sm64NxPcStartupProbeStatus sm64nx_pc_main_pre_rom_probe(void) {
+    Sm64NxPcStartupProbeStatus status = { 0 };
+    char program_name[] = "sm64coopdx-switch";
+    char* argv[] = { program_name, NULL };
+
+    status.link_ok = sm64nx_pc_main_link_probe();
+    status.cli_parse_ok = parse_cli_opts(1, argv);
+
+    select_graphics_backend();
+    status.window_api_ok = gWindowApi == &gfx_switch_wm_api;
+    status.render_api_ok = gRenderApi == &gfx_switch_renderer_api;
+    status.audio_api_ok = gAudioApi == &audio_switch;
+    status.audio_init_ok = status.audio_api_ok;
+    status.backend_select_ok = status.window_api_ok && status.render_api_ok && status.audio_init_ok;
+
+    return status;
+}

@@ -7,14 +7,28 @@
 
 #include "sm64.h"
 
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_LUA)
+#define SM64NX_PC_MAIN_ENABLE_LUA 1
+#endif
+
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_NETWORK)
+#define SM64NX_PC_MAIN_ENABLE_NETWORK 1
+#endif
+
+#if defined(SM64NX_PC_MAIN_ENABLE_LUA)
 #include "pc/lua/smlua.h"
 #include "pc/lua/utils/smlua_text_utils.h"
+#include "pc/lua/utils/smlua_audio_utils.h"
+#include "lua/smlua.h"
+#endif
+
 #include "game/memory.h"
 #include "audio/data.h"
 #include "audio/external.h"
 
+#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
 #include "network/network.h"
-#include "lua/smlua.h"
+#endif
 
 #include "rom_assets.h"
 #include "rom_checker.h"
@@ -24,8 +38,10 @@
 #include "configfile.h"
 #include "thread.h"
 #include "controller/controller_api.h"
+#if !defined(__SWITCH__)
 #include "controller/controller_keyboard.h"
 #include "controller/controller_mouse.h"
+#endif
 #include "fs/fs.h"
 
 #include "game/display.h" // for gGlobalTimer
@@ -33,12 +49,12 @@
 #include "game/main.h"
 #include "game/rumble_init.h"
 
-#include "pc/lua/utils/smlua_audio_utils.h"
-
+#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
 #include "pc/network/version.h"
 #include "pc/network/socket/socket.h"
 #include "pc/network/network_player.h"
 #include "pc/update_checker.h"
+#endif
 #include "pc/djui/djui.h"
 #include "pc/djui/djui_unicode.h"
 #include "pc/djui/djui_panel.h"
@@ -62,13 +78,20 @@
 #include "pc/discord/discord.h"
 #endif
 
+#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
 #include "pc/mumble/mumble.h"
+#endif
 
 #if defined(_WIN32)
 #include <windows.h>
 #endif
 
+#if defined(__SWITCH__)
+#include "sm64nx_audio.h"
+#include "sm64nx_gfx.h"
+#else
 #include <SDL2/SDL.h>
+#endif
 
 extern Vp gViewportFullscreen;
 
@@ -198,6 +221,9 @@ static s32 get_num_frames_to_draw(f64 t, u32 frameLimit) {
 }
 
 static u32 get_display_refresh_rate(void) {
+#if defined(__SWITCH__)
+    return 60;
+#else
     static u32 refreshRate = 0;
     if (!refreshRate) {
         SDL_DisplayMode mode;
@@ -208,6 +234,7 @@ static u32 get_display_refresh_rate(void) {
         }
     }
     return refreshRate;
+#endif
 }
 
 static u32 get_target_refresh_rate(void) {
@@ -217,6 +244,16 @@ static u32 get_target_refresh_rate(void) {
 }
 
 static void select_graphics_backend(void) {
+#if defined(__SWITCH__)
+    gWindowApi = &gfx_switch_wm_api;
+    gRenderApi = &gfx_switch_renderer_api;
+    gAudioApi = &audio_switch;
+
+    if (!gAudioApi->init()) {
+        gAudioApi = &audio_null;
+    }
+    return;
+#else
     if (gCLIOpts.headless) {
         return;
     }
@@ -254,6 +291,7 @@ static void select_graphics_backend(void) {
     if (!gAudioApi->init()) {
         gAudioApi = &audio_null;
     }
+#endif
 }
 
 void produce_interpolation_frames_and_delay(void) {
@@ -380,13 +418,17 @@ void *audio_thread(UNUSED void *arg) {
 }
 
 void produce_one_frame(void) {
+#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     CTX_EXTENT(CTX_NETWORK, network_update);
+#endif
 
     CTX_EXTENT(CTX_INTERP, patch_interpolations_before);
 
     CTX_EXTENT(CTX_GAME_LOOP, game_loop_one_iteration);
 
+#if defined(SM64NX_PC_MAIN_ENABLE_LUA)
     CTX_EXTENT(CTX_SMLUA, smlua_update);
+#endif
 
     // If we aren't threaded
     if (gAudioThread.state == INVALID) {
@@ -452,9 +494,13 @@ void game_deinit(void) {
     if (gGameInited) { configfile_save(configfile_name()); }
     controller_shutdown();
     audio_shutdown();
+#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     network_shutdown(true, true, false, false);
+#endif
+#if defined(SM64NX_PC_MAIN_ENABLE_LUA)
     smlua_text_utils_shutdown();
     smlua_shutdown();
+#endif
     mods_shutdown();
     djui_shutdown();
     gfx_shutdown();
@@ -474,15 +520,21 @@ void* main_game_init(UNUSED void* dummy) {
     LOADING_SCREEN_MUTEX(loading_screen_set_segment_text("Loading"));
     dynos_gfx_init();
     enable_queued_dynos_packs();
+#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     sync_objects_init_system();
+#endif
 
+#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     if (gCLIOpts.network != NT_SERVER && !gCLIOpts.skipUpdateCheck) {
         check_for_updates();
     }
+#endif
 
     LOADING_SCREEN_MUTEX(loading_screen_set_segment_text("Loading ROM Assets"));
     rom_assets_load();
+#if defined(SM64NX_PC_MAIN_ENABLE_LUA)
     smlua_text_utils_init();
+#endif
 
     mods_init();
     enable_queued_mods();
@@ -493,8 +545,10 @@ void* main_game_init(UNUSED void* dummy) {
 
     audio_init();
     sound_init();
+#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     network_player_init();
     mumble_init();
+#endif
 
     gGameInited = true;
     return NULL;
@@ -535,9 +589,11 @@ int main(int argc, char *argv[]) {
     // create the window almost straight away
     if (!gGfxInited) {
         gfx_init(gWindowApi, gRenderApi, TITLE);
+#if !defined(__SWITCH__)
         gWindowApi->set_keyboard_callbacks(keyboard_on_key_down, keyboard_on_key_up, keyboard_on_all_keys_up,
             keyboard_on_text_input, keyboard_on_text_editing);
         gWindowApi->set_scroll_callback(mouse_on_scroll);
+#endif
     }
 
     // render the rom setup screen
@@ -577,13 +633,16 @@ int main(int argc, char *argv[]) {
     djui_init_late();
     djui_console_message_dequeue();
 
+#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     show_update_popup();
 
     if (can_update_game()) {
         djui_open_update_panel();
     }
+#endif
 
     // initialize network
+#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     if (gCLIOpts.network == NT_CLIENT) {
         network_set_system(NS_SOCKET);
         snprintf(gGetHostName, MAX_CONFIG_STRING, "%s", gCLIOpts.joinIp);
@@ -609,6 +668,7 @@ int main(int argc, char *argv[]) {
     } else {
         network_init(NT_NONE, false);
     }
+#endif
 
     // main loop
     while (true) {
@@ -618,7 +678,9 @@ int main(int argc, char *argv[]) {
 #ifdef DISCORD_SDK
         discord_update();
 #endif
+#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
         mumble_update();
+#endif
 #ifdef DEBUG
         fflush(stdout);
         fflush(stderr);
@@ -628,7 +690,9 @@ int main(int argc, char *argv[]) {
 #ifdef DEVELOPMENT
         djui_ctx_display_update();
 #endif
+#if defined(SM64NX_PC_MAIN_ENABLE_LUA)
         djui_lua_profiler_update();
+#endif
     }
 
     return 0;

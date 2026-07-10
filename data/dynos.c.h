@@ -6,7 +6,11 @@
 #include "types.h"
 #include "engine/behavior_script.h"
 #include "game/moving_texture.h"
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_LUA)
+typedef struct lua_State lua_State;
+#else
 #include "lua.h"
+#endif
 
 void *dynos_swap_cmd(void *cmd);
 
