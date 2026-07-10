@@ -10,17 +10,24 @@
 
 #include "color_fsh_dksh.h"
 #include "sm64nx_platform.h"
+#include "texture_fsh_dksh.h"
 #include "triangle_vsh_dksh.h"
 #include "vbo_color_vsh_dksh.h"
+#include "vbo_texture_vsh_dksh.h"
 
 #define SM64NX_GFX_DEKO_FB_NUM 2
 #define SM64NX_GFX_DEKO_FB_WIDTH 1280
 #define SM64NX_GFX_DEKO_FB_HEIGHT 720
-#define SM64NX_GFX_DEKO_CODEMEM_SIZE (64 * 1024)
-#define SM64NX_GFX_DEKO_CMDMEM_SIZE (16 * 1024)
+#define SM64NX_GFX_DEKO_CODEMEM_SIZE (128 * 1024)
+#define SM64NX_GFX_DEKO_CMDMEM_SIZE (64 * 1024)
 #define SM64NX_GFX_DEKO_VERTEXMEM_SIZE (16 * 1024)
+#define SM64NX_GFX_DEKO_TEXTURE_VBO_OFFSET 4096
 #define SM64NX_GFX_DEKO_TRIANGLE_HOLD_NS 500000000LL
 #define SM64NX_GFX_SIMPLE_VBO_STRIDE_FLOATS 7
+#define SM64NX_GFX_TEXTURE_PROBE_WIDTH 8
+#define SM64NX_GFX_TEXTURE_PROBE_HEIGHT 8
+#define SM64NX_GFX_G_TX_MIRROR 0x1
+#define SM64NX_GFX_G_TX_CLAMP 0x2
 
 typedef struct Sm64NxGfxDekoRendererState {
     bool initialized;
@@ -28,10 +35,31 @@ typedef struct Sm64NxGfxDekoRendererState {
     bool had_error;
     bool solid_triangle_ready;
     bool dynamic_vbo_ready;
+    bool rgba_texture_ready;
+    bool rgba_texture_drawn;
+    bool viewport_set;
+    bool scissor_set;
+    bool depth_test;
+    bool depth_mask;
+    bool zmode_decal;
+    bool alpha_blend;
     int acquired_slot;
     int presented_frames;
     int draw_triangle_calls;
     int drawn_triangles;
+    int textured_triangles;
+    int texture_uploads;
+    int sampler_updates;
+    int current_texture_tile;
+    int texture_upload_width;
+    int texture_upload_height;
+    uint32_t next_texture_id;
+    uint32_t selected_texture_ids[2];
+    uint32_t sampler_cms[2];
+    uint32_t sampler_cmt[2];
+    bool sampler_linear[2];
+    int viewport[4];
+    int scissor[4];
     DkDevice device;
     DkMemBlock framebuffer_mem;
     DkImage framebuffers[SM64NX_GFX_DEKO_FB_NUM];
@@ -40,8 +68,17 @@ typedef struct Sm64NxGfxDekoRendererState {
     uint32_t code_mem_offset;
     DkShader vertex_shader;
     DkShader vbo_vertex_shader;
+    DkShader texture_vertex_shader;
     DkShader fragment_shader;
+    DkShader texture_fragment_shader;
     DkMemBlock vertex_mem;
+    DkMemBlock texture_mem;
+    DkImage texture_image;
+    DkMemBlock texture_upload_mem;
+    DkMemBlock descriptor_mem;
+    uint32_t texture_mem_size;
+    uint32_t texture_upload_mem_size;
+    uint32_t descriptor_mem_size;
     DkMemBlock command_mem;
     DkCmdBuf command_buffer;
     DkCmdList bind_framebuffer_cmds[SM64NX_GFX_DEKO_FB_NUM];
@@ -53,6 +90,11 @@ typedef struct Sm64NxGfxSimpleVboVertex {
     float position[4];
     float color[3];
 } Sm64NxGfxSimpleVboVertex;
+
+typedef struct Sm64NxGfxTexturedVboVertex {
+    float position[4];
+    float texcoord[2];
+} Sm64NxGfxTexturedVboVertex;
 
 static bool sDekoRendererEnabled = false;
 static Sm64NxGfxDekoRendererState sDekoRenderer;
@@ -78,6 +120,15 @@ static void sm64nx_gfx_deko_destroy(bool preserve_error) {
     if (sDekoRenderer.vertex_mem != NULL) {
         dkMemBlockDestroy(sDekoRenderer.vertex_mem);
     }
+    if (sDekoRenderer.descriptor_mem != NULL) {
+        dkMemBlockDestroy(sDekoRenderer.descriptor_mem);
+    }
+    if (sDekoRenderer.texture_upload_mem != NULL) {
+        dkMemBlockDestroy(sDekoRenderer.texture_upload_mem);
+    }
+    if (sDekoRenderer.texture_mem != NULL) {
+        dkMemBlockDestroy(sDekoRenderer.texture_mem);
+    }
     if (sDekoRenderer.code_mem != NULL) {
         dkMemBlockDestroy(sDekoRenderer.code_mem);
     }
@@ -93,6 +144,8 @@ static void sm64nx_gfx_deko_destroy(bool preserve_error) {
 
     memset(&sDekoRenderer, 0, sizeof(sDekoRenderer));
     sDekoRenderer.acquired_slot = -1;
+    sDekoRenderer.current_texture_tile = -1;
+    sDekoRenderer.next_texture_id = 1;
     if (preserve_error) {
         sDekoRenderer.had_error = had_error;
     }
@@ -121,6 +174,41 @@ static bool sm64nx_gfx_deko_load_shader(DkShader* shader, const void* shader_dat
     dkShaderMakerDefaults(&shader_maker, sDekoRenderer.code_mem, code_offset);
     dkShaderInitialize(shader, &shader_maker);
     return true;
+}
+
+static bool sm64nx_gfx_deko_ensure_mem_block(DkMemBlock* block, uint32_t* current_size,
+                                             uint32_t required_size, uint32_t flags) {
+    const uint32_t aligned_size = sm64nx_gfx_align_u32(required_size, DK_MEMBLOCK_ALIGNMENT);
+    if (*block != NULL && *current_size >= aligned_size) {
+        return true;
+    }
+
+    if (sDekoRenderer.queue != NULL) {
+        dkQueueWaitIdle(sDekoRenderer.queue);
+    }
+    if (*block != NULL) {
+        dkMemBlockDestroy(*block);
+        *block = NULL;
+        *current_size = 0;
+    }
+
+    DkMemBlockMaker mem_block_maker;
+    dkMemBlockMakerDefaults(&mem_block_maker, sDekoRenderer.device, aligned_size);
+    mem_block_maker.flags = flags;
+    *block = dkMemBlockCreate(&mem_block_maker);
+    if (*block == NULL) {
+        return false;
+    }
+
+    *current_size = aligned_size;
+    return true;
+}
+
+static DkWrapMode sm64nx_gfx_deko_wrap_mode_from_cm(uint32_t cm) {
+    if ((cm & SM64NX_GFX_G_TX_CLAMP) != 0) {
+        return DkWrapMode_ClampToEdge;
+    }
+    return (cm & SM64NX_GFX_G_TX_MIRROR) != 0 ? DkWrapMode_MirroredRepeat : DkWrapMode_Repeat;
 }
 
 static void sm64nx_gfx_deko_init(void) {
@@ -184,7 +272,13 @@ static void sm64nx_gfx_deko_init(void) {
 
     if (!sm64nx_gfx_deko_load_shader(&sDekoRenderer.vertex_shader, triangle_vsh_dksh, triangle_vsh_dksh_size) ||
         !sm64nx_gfx_deko_load_shader(&sDekoRenderer.vbo_vertex_shader, vbo_color_vsh_dksh, vbo_color_vsh_dksh_size) ||
-        !sm64nx_gfx_deko_load_shader(&sDekoRenderer.fragment_shader, color_fsh_dksh, color_fsh_dksh_size)) {
+        !sm64nx_gfx_deko_load_shader(&sDekoRenderer.texture_vertex_shader,
+                                     vbo_texture_vsh_dksh,
+                                     vbo_texture_vsh_dksh_size) ||
+        !sm64nx_gfx_deko_load_shader(&sDekoRenderer.fragment_shader, color_fsh_dksh, color_fsh_dksh_size) ||
+        !sm64nx_gfx_deko_load_shader(&sDekoRenderer.texture_fragment_shader,
+                                     texture_fsh_dksh,
+                                     texture_fsh_dksh_size)) {
         sm64nx_gfx_deko_mark_error();
         return;
     }
@@ -383,56 +477,218 @@ static void gfx_switch_renderer_shader_get_info(struct ShaderProgram* prg, uint8
 }
 
 static uint32_t gfx_switch_renderer_new_texture(void) {
-    static uint32_t next_texture_id = 1;
-    return next_texture_id++;
+    if (sDekoRenderer.next_texture_id == 0) {
+        sDekoRenderer.next_texture_id = 1;
+    }
+    return sDekoRenderer.next_texture_id++;
 }
 
 static void gfx_switch_renderer_select_texture(int tile, uint32_t texture_id) {
-    (void)tile;
-    (void)texture_id;
+    if (tile < 0 || tile >= 2) {
+        return;
+    }
+    sDekoRenderer.current_texture_tile = tile;
+    sDekoRenderer.selected_texture_ids[tile] = texture_id;
+}
+
+static bool sm64nx_gfx_deko_update_texture_descriptors(int sampler_index) {
+    if (!sDekoRenderer.initialized || sDekoRenderer.texture_mem == NULL ||
+        sampler_index < 0 || sampler_index >= 2) {
+        return false;
+    }
+
+    const uint32_t image_descriptor_offset = 0;
+    const uint32_t sampler_descriptor_offset =
+        sm64nx_gfx_align_u32(sizeof(DkImageDescriptor), DK_SAMPLER_DESCRIPTOR_ALIGNMENT);
+    const uint32_t descriptor_size = sampler_descriptor_offset + sizeof(DkSamplerDescriptor);
+    if (!sm64nx_gfx_deko_ensure_mem_block(&sDekoRenderer.descriptor_mem,
+                                          &sDekoRenderer.descriptor_mem_size,
+                                          descriptor_size,
+                                          DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached)) {
+        return false;
+    }
+
+    DkImageView image_view;
+    dkImageViewDefaults(&image_view, &sDekoRenderer.texture_image);
+
+    DkImageDescriptor image_descriptor;
+    dkImageDescriptorInitialize(&image_descriptor, &image_view, false, false);
+
+    DkSampler sampler;
+    dkSamplerDefaults(&sampler);
+    sampler.minFilter = sDekoRenderer.sampler_linear[sampler_index] ? DkFilter_Linear : DkFilter_Nearest;
+    sampler.magFilter = sDekoRenderer.sampler_linear[sampler_index] ? DkFilter_Linear : DkFilter_Nearest;
+    sampler.wrapMode[0] = sm64nx_gfx_deko_wrap_mode_from_cm(sDekoRenderer.sampler_cms[sampler_index]);
+    sampler.wrapMode[1] = sm64nx_gfx_deko_wrap_mode_from_cm(sDekoRenderer.sampler_cmt[sampler_index]);
+    sampler.wrapMode[2] = DkWrapMode_ClampToEdge;
+
+    DkSamplerDescriptor sampler_descriptor;
+    dkSamplerDescriptorInitialize(&sampler_descriptor, &sampler);
+
+    const DkGpuAddr descriptor_addr = dkMemBlockGetGpuAddr(sDekoRenderer.descriptor_mem);
+    dkCmdBufPushData(sDekoRenderer.command_buffer,
+                     descriptor_addr + image_descriptor_offset,
+                     &image_descriptor,
+                     sizeof(image_descriptor));
+    dkCmdBufPushData(sDekoRenderer.command_buffer,
+                     descriptor_addr + sampler_descriptor_offset,
+                     &sampler_descriptor,
+                     sizeof(sampler_descriptor));
+    dkCmdBufBindImageDescriptorSet(sDekoRenderer.command_buffer,
+                                   descriptor_addr + image_descriptor_offset,
+                                   1);
+    dkCmdBufBindSamplerDescriptorSet(sDekoRenderer.command_buffer,
+                                     descriptor_addr + sampler_descriptor_offset,
+                                     1);
+    dkCmdBufBarrier(sDekoRenderer.command_buffer,
+                    DkBarrier_Full,
+                    DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
+
+    DkCmdList descriptor_cmd = dkCmdBufFinishList(sDekoRenderer.command_buffer);
+    if (descriptor_cmd == 0) {
+        return false;
+    }
+
+    dkQueueSubmitCommands(sDekoRenderer.queue, descriptor_cmd);
+    dkQueueWaitIdle(sDekoRenderer.queue);
+    return !dkQueueIsInErrorState(sDekoRenderer.queue);
+}
+
+static bool sm64nx_gfx_deko_upload_rgba_texture(const uint8_t* rgba32_buf, int width, int height) {
+    if (!sDekoRenderer.initialized || rgba32_buf == NULL || width <= 0 || height <= 0) {
+        return false;
+    }
+
+    const uint64_t raw_size = (uint64_t)width * (uint64_t)height * 4U;
+    if (raw_size == 0 || raw_size > UINT32_MAX) {
+        return false;
+    }
+
+    DkImageLayoutMaker layout_maker;
+    dkImageLayoutMakerDefaults(&layout_maker, sDekoRenderer.device);
+    layout_maker.format = DkImageFormat_RGBA8_Unorm;
+    layout_maker.dimensions[0] = (uint32_t)width;
+    layout_maker.dimensions[1] = (uint32_t)height;
+
+    DkImageLayout texture_layout;
+    dkImageLayoutInitialize(&texture_layout, &layout_maker);
+
+    const uint64_t layout_size = dkImageLayoutGetSize(&texture_layout);
+    if (layout_size == 0 || layout_size > UINT32_MAX) {
+        return false;
+    }
+
+    const uint32_t texture_size = sm64nx_gfx_align_u32(layout_size, dkImageLayoutGetAlignment(&texture_layout));
+    if (!sm64nx_gfx_deko_ensure_mem_block(&sDekoRenderer.texture_mem,
+                                          &sDekoRenderer.texture_mem_size,
+                                          texture_size,
+                                          DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image)) {
+        return false;
+    }
+
+    const uint32_t upload_size = sm64nx_gfx_align_u32(raw_size, DK_IMAGE_LINEAR_STRIDE_ALIGNMENT);
+    if (!sm64nx_gfx_deko_ensure_mem_block(&sDekoRenderer.texture_upload_mem,
+                                          &sDekoRenderer.texture_upload_mem_size,
+                                          upload_size,
+                                          DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached)) {
+        return false;
+    }
+
+    memcpy(dkMemBlockGetCpuAddr(sDekoRenderer.texture_upload_mem), rgba32_buf, (size_t)raw_size);
+    dkImageInitialize(&sDekoRenderer.texture_image, &texture_layout, sDekoRenderer.texture_mem, 0);
+
+    DkImageView image_view;
+    dkImageViewDefaults(&image_view, &sDekoRenderer.texture_image);
+
+    const DkCopyBuf copy_src = {
+        dkMemBlockGetGpuAddr(sDekoRenderer.texture_upload_mem),
+        0,
+        0,
+    };
+    const DkImageRect copy_rect = {
+        0,
+        0,
+        0,
+        (uint32_t)width,
+        (uint32_t)height,
+        1,
+    };
+    dkCmdBufCopyBufferToImage(sDekoRenderer.command_buffer, &copy_src, &image_view, &copy_rect, 0);
+
+    DkCmdList upload_cmd = dkCmdBufFinishList(sDekoRenderer.command_buffer);
+    if (upload_cmd == 0) {
+        return false;
+    }
+
+    dkQueueSubmitCommands(sDekoRenderer.queue, upload_cmd);
+    dkQueueWaitIdle(sDekoRenderer.queue);
+    if (dkQueueIsInErrorState(sDekoRenderer.queue)) {
+        return false;
+    }
+
+    sDekoRenderer.rgba_texture_ready = sm64nx_gfx_deko_update_texture_descriptors(sDekoRenderer.current_texture_tile);
+    return sDekoRenderer.rgba_texture_ready;
 }
 
 static void gfx_switch_renderer_upload_texture(const uint8_t* rgba32_buf, int width, int height) {
-    (void)rgba32_buf;
-    (void)width;
-    (void)height;
+    if (rgba32_buf == NULL || width <= 0 || height <= 0 || sDekoRenderer.current_texture_tile < 0) {
+        return;
+    }
+
+    if (sDekoRenderer.initialized && !sm64nx_gfx_deko_upload_rgba_texture(rgba32_buf, width, height)) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    sDekoRenderer.texture_uploads++;
+    sDekoRenderer.texture_upload_width = width;
+    sDekoRenderer.texture_upload_height = height;
 }
 
 static void gfx_switch_renderer_set_sampler_parameters(int sampler, bool linear_filter, uint32_t cms, uint32_t cmt) {
-    (void)sampler;
-    (void)linear_filter;
-    (void)cms;
-    (void)cmt;
+    if (sampler < 0 || sampler >= 2) {
+        return;
+    }
+    sDekoRenderer.sampler_updates++;
+    sDekoRenderer.sampler_linear[sampler] = linear_filter;
+    sDekoRenderer.sampler_cms[sampler] = cms;
+    sDekoRenderer.sampler_cmt[sampler] = cmt;
+    if (sDekoRenderer.initialized && sDekoRenderer.rgba_texture_ready &&
+        !sm64nx_gfx_deko_update_texture_descriptors(sampler)) {
+        sm64nx_gfx_deko_mark_error();
+    }
 }
 
 static void gfx_switch_renderer_set_depth_test(bool depth_test) {
-    (void)depth_test;
+    sDekoRenderer.depth_test = depth_test;
 }
 
 static void gfx_switch_renderer_set_depth_mask(bool z_upd) {
-    (void)z_upd;
+    sDekoRenderer.depth_mask = z_upd;
 }
 
 static void gfx_switch_renderer_set_zmode_decal(bool zmode_decal) {
-    (void)zmode_decal;
+    sDekoRenderer.zmode_decal = zmode_decal;
 }
 
 static void gfx_switch_renderer_set_viewport(int x, int y, int width, int height) {
-    (void)x;
-    (void)y;
-    (void)width;
-    (void)height;
+    sDekoRenderer.viewport[0] = x;
+    sDekoRenderer.viewport[1] = y;
+    sDekoRenderer.viewport[2] = width;
+    sDekoRenderer.viewport[3] = height;
+    sDekoRenderer.viewport_set = width > 0 && height > 0;
 }
 
 static void gfx_switch_renderer_set_scissor(int x, int y, int width, int height) {
-    (void)x;
-    (void)y;
-    (void)width;
-    (void)height;
+    sDekoRenderer.scissor[0] = x;
+    sDekoRenderer.scissor[1] = y;
+    sDekoRenderer.scissor[2] = width;
+    sDekoRenderer.scissor[3] = height;
+    sDekoRenderer.scissor_set = width > 0 && height > 0;
 }
 
 static void gfx_switch_renderer_set_use_alpha(bool use_alpha) {
-    (void)use_alpha;
+    sDekoRenderer.alpha_blend = use_alpha;
 }
 
 static void gfx_switch_renderer_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris) {
@@ -475,6 +731,22 @@ static void gfx_switch_renderer_draw_triangles(float buf_vbo[], size_t buf_vbo_l
     dkColorStateDefaults(&color_state);
     dkColorWriteStateDefaults(&color_write_state);
 
+    const DkViewport viewport = {
+        (float)(sDekoRenderer.viewport_set ? sDekoRenderer.viewport[0] : 0),
+        (float)(sDekoRenderer.viewport_set ? sDekoRenderer.viewport[1] : 0),
+        (float)(sDekoRenderer.viewport_set ? sDekoRenderer.viewport[2] : SM64NX_GFX_DEKO_FB_WIDTH),
+        (float)(sDekoRenderer.viewport_set ? sDekoRenderer.viewport[3] : SM64NX_GFX_DEKO_FB_HEIGHT),
+        0.0f,
+        1.0f,
+    };
+    const DkScissor scissor = {
+        sDekoRenderer.scissor_set ? sDekoRenderer.scissor[0] : 0,
+        sDekoRenderer.scissor_set ? sDekoRenderer.scissor[1] : 0,
+        sDekoRenderer.scissor_set ? sDekoRenderer.scissor[2] : SM64NX_GFX_DEKO_FB_WIDTH,
+        sDekoRenderer.scissor_set ? sDekoRenderer.scissor[3] : SM64NX_GFX_DEKO_FB_HEIGHT,
+    };
+    dkCmdBufSetViewports(sDekoRenderer.command_buffer, 0, &viewport, 1);
+    dkCmdBufSetScissors(sDekoRenderer.command_buffer, 0, &scissor, 1);
     dkCmdBufBindShaders(sDekoRenderer.command_buffer, DkStageFlag_GraphicsMask, shaders,
                         sizeof(shaders) / sizeof(shaders[0]));
     dkCmdBufBindRasterizerState(sDekoRenderer.command_buffer, &rasterizer_state);
@@ -502,6 +774,101 @@ static void gfx_switch_renderer_draw_triangles(float buf_vbo[], size_t buf_vbo_l
     sDekoRenderer.draw_triangle_calls++;
     sDekoRenderer.drawn_triangles += (int)buf_vbo_num_tris;
     sDekoRenderer.dynamic_vbo_ready = true;
+}
+
+static void sm64nx_gfx_deko_draw_rgba_texture_probe(void) {
+    if (!sDekoRenderer.initialized || !sDekoRenderer.frame_active || !sDekoRenderer.rgba_texture_ready) {
+        return;
+    }
+
+    const size_t vertex_count = 6;
+    const size_t required_bytes = vertex_count * sizeof(Sm64NxGfxTexturedVboVertex);
+    if (SM64NX_GFX_DEKO_TEXTURE_VBO_OFFSET + required_bytes > SM64NX_GFX_DEKO_VERTEXMEM_SIZE) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    Sm64NxGfxTexturedVboVertex* vertices =
+        (Sm64NxGfxTexturedVboVertex*)((uint8_t*)dkMemBlockGetCpuAddr(sDekoRenderer.vertex_mem) +
+                                      SM64NX_GFX_DEKO_TEXTURE_VBO_OFFSET);
+    const Sm64NxGfxTexturedVboVertex quad[] = {
+        { { -0.80f,  0.80f, 0.0f, 1.0f }, { 0.0f, 0.0f } },
+        { {  0.80f,  0.80f, 0.0f, 1.0f }, { 1.0f, 0.0f } },
+        { {  0.80f, -0.80f, 0.0f, 1.0f }, { 1.0f, 1.0f } },
+        { { -0.80f,  0.80f, 0.0f, 1.0f }, { 0.0f, 0.0f } },
+        { {  0.80f, -0.80f, 0.0f, 1.0f }, { 1.0f, 1.0f } },
+        { { -0.80f, -0.80f, 0.0f, 1.0f }, { 0.0f, 1.0f } },
+    };
+    memcpy(vertices, quad, sizeof(quad));
+
+    DkShader const* shaders[] = { &sDekoRenderer.texture_vertex_shader,
+                                  &sDekoRenderer.texture_fragment_shader };
+    DkRasterizerState rasterizer_state;
+    DkColorState color_state;
+    DkColorWriteState color_write_state;
+    DkBlendState blend_state;
+    DkVtxAttribState attrib_state[] = {
+        { 0, 0, offsetof(Sm64NxGfxTexturedVboVertex, position), DkVtxAttribSize_4x32, DkVtxAttribType_Float, 0 },
+        { 0, 0, offsetof(Sm64NxGfxTexturedVboVertex, texcoord), DkVtxAttribSize_2x32, DkVtxAttribType_Float, 0 },
+    };
+    DkVtxBufferState buffer_state[] = {
+        { sizeof(Sm64NxGfxTexturedVboVertex), 0 },
+    };
+    dkRasterizerStateDefaults(&rasterizer_state);
+    dkColorStateDefaults(&color_state);
+    dkColorWriteStateDefaults(&color_write_state);
+    dkBlendStateDefaults(&blend_state);
+    dkColorStateSetBlendEnable(&color_state, 0, sDekoRenderer.alpha_blend);
+
+    const DkViewport viewport = {
+        (float)(sDekoRenderer.viewport_set ? sDekoRenderer.viewport[0] : 0),
+        (float)(sDekoRenderer.viewport_set ? sDekoRenderer.viewport[1] : 0),
+        (float)(sDekoRenderer.viewport_set ? sDekoRenderer.viewport[2] : SM64NX_GFX_DEKO_FB_WIDTH),
+        (float)(sDekoRenderer.viewport_set ? sDekoRenderer.viewport[3] : SM64NX_GFX_DEKO_FB_HEIGHT),
+        0.0f,
+        1.0f,
+    };
+    const DkScissor scissor = {
+        sDekoRenderer.scissor_set ? sDekoRenderer.scissor[0] : 0,
+        sDekoRenderer.scissor_set ? sDekoRenderer.scissor[1] : 0,
+        sDekoRenderer.scissor_set ? sDekoRenderer.scissor[2] : SM64NX_GFX_DEKO_FB_WIDTH,
+        sDekoRenderer.scissor_set ? sDekoRenderer.scissor[3] : SM64NX_GFX_DEKO_FB_HEIGHT,
+    };
+    const DkResHandle texture_handle = dkMakeTextureHandle(0, 0);
+
+    dkCmdBufSetViewports(sDekoRenderer.command_buffer, 0, &viewport, 1);
+    dkCmdBufSetScissors(sDekoRenderer.command_buffer, 0, &scissor, 1);
+    dkCmdBufBindShaders(sDekoRenderer.command_buffer, DkStageFlag_GraphicsMask, shaders,
+                        sizeof(shaders) / sizeof(shaders[0]));
+    dkCmdBufBindRasterizerState(sDekoRenderer.command_buffer, &rasterizer_state);
+    dkCmdBufBindColorState(sDekoRenderer.command_buffer, &color_state);
+    dkCmdBufBindColorWriteState(sDekoRenderer.command_buffer, &color_write_state);
+    dkCmdBufBindBlendState(sDekoRenderer.command_buffer, 0, &blend_state);
+    dkCmdBufBindTexture(sDekoRenderer.command_buffer, DkStage_Fragment, 0, texture_handle);
+    dkCmdBufBindVtxBuffer(sDekoRenderer.command_buffer,
+                          0,
+                          dkMemBlockGetGpuAddr(sDekoRenderer.vertex_mem) + SM64NX_GFX_DEKO_TEXTURE_VBO_OFFSET,
+                          (uint32_t)required_bytes);
+    dkCmdBufBindVtxAttribState(sDekoRenderer.command_buffer, attrib_state,
+                               sizeof(attrib_state) / sizeof(attrib_state[0]));
+    dkCmdBufBindVtxBufferState(sDekoRenderer.command_buffer, buffer_state,
+                               sizeof(buffer_state) / sizeof(buffer_state[0]));
+    dkCmdBufDraw(sDekoRenderer.command_buffer, DkPrimitive_Triangles, (uint32_t)vertex_count, 1, 0, 0);
+
+    DkCmdList texture_cmd = dkCmdBufFinishList(sDekoRenderer.command_buffer);
+    if (texture_cmd == 0) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    dkQueueSubmitCommands(sDekoRenderer.queue, texture_cmd);
+    if (dkQueueIsInErrorState(sDekoRenderer.queue)) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    sDekoRenderer.rgba_texture_drawn = true;
+    sDekoRenderer.textured_triangles += 2;
 }
 
 static void gfx_switch_renderer_init(void) {
@@ -572,6 +939,31 @@ Sm64NxGfxRendererLifecycleProbeStatus sm64nx_gfx_renderer_lifecycle_probe(void) 
         status.acquired_slot = sDekoRenderer.acquired_slot;
         status.start_frame_ok = sDekoRenderer.frame_active && !sDekoRenderer.had_error;
 
+        const uint32_t texture_id = gfx_switch_renderer_api.new_texture();
+        uint8_t texture_pixels[SM64NX_GFX_TEXTURE_PROBE_WIDTH * SM64NX_GFX_TEXTURE_PROBE_HEIGHT * 4];
+        for (int y = 0; y < SM64NX_GFX_TEXTURE_PROBE_HEIGHT; y++) {
+            for (int x = 0; x < SM64NX_GFX_TEXTURE_PROBE_WIDTH; x++) {
+                uint8_t* pixel = &texture_pixels[(y * SM64NX_GFX_TEXTURE_PROBE_WIDTH + x) * 4];
+                const bool left = x < SM64NX_GFX_TEXTURE_PROBE_WIDTH / 2;
+                const bool top = y < SM64NX_GFX_TEXTURE_PROBE_HEIGHT / 2;
+                pixel[0] = top ? (left ? 255 : 0) : (left ? 0 : 255);
+                pixel[1] = top ? (left ? 0 : 255) : (left ? 0 : 255);
+                pixel[2] = top ? 0 : (left ? 255 : 255);
+                pixel[3] = 255;
+            }
+        }
+        gfx_switch_renderer_api.select_texture(0, texture_id);
+        gfx_switch_renderer_api.upload_texture(texture_pixels,
+                                               SM64NX_GFX_TEXTURE_PROBE_WIDTH,
+                                               SM64NX_GFX_TEXTURE_PROBE_HEIGHT);
+        gfx_switch_renderer_api.set_sampler_parameters(0, false, SM64NX_GFX_G_TX_CLAMP, SM64NX_GFX_G_TX_CLAMP);
+        gfx_switch_renderer_api.set_depth_test(true);
+        gfx_switch_renderer_api.set_depth_mask(true);
+        gfx_switch_renderer_api.set_zmode_decal(false);
+        gfx_switch_renderer_api.set_use_alpha(true);
+        gfx_switch_renderer_api.set_viewport(0, 0, SM64NX_GFX_DEKO_FB_WIDTH, SM64NX_GFX_DEKO_FB_HEIGHT);
+        gfx_switch_renderer_api.set_scissor(0, 0, SM64NX_GFX_DEKO_FB_WIDTH, SM64NX_GFX_DEKO_FB_HEIGHT);
+
         float simple_vbo[] = {
              0.00f,  0.55f, 0.0f, 1.0f, 1.0f, 0.2f, 0.2f,
             -0.55f, -0.55f, 0.0f, 1.0f, 0.2f, 1.0f, 0.2f,
@@ -580,6 +972,7 @@ Sm64NxGfxRendererLifecycleProbeStatus sm64nx_gfx_renderer_lifecycle_probe(void) 
         gfx_switch_renderer_api.draw_triangles(simple_vbo,
                                                sizeof(simple_vbo) / sizeof(simple_vbo[0]),
                                                1);
+        sm64nx_gfx_deko_draw_rgba_texture_probe();
 
         gfx_switch_renderer_api.end_frame();
         gfx_switch_renderer_api.finish_render();
@@ -588,8 +981,20 @@ Sm64NxGfxRendererLifecycleProbeStatus sm64nx_gfx_renderer_lifecycle_probe(void) 
                                   !sDekoRenderer.had_error;
         status.solid_triangle_ok = sDekoRenderer.solid_triangle_ready && status.finish_render_ok;
         status.dynamic_vbo_ok = sDekoRenderer.dynamic_vbo_ready && status.finish_render_ok;
+        status.state_surface_ok = sDekoRenderer.viewport_set && sDekoRenderer.scissor_set &&
+                                  sDekoRenderer.depth_test && sDekoRenderer.depth_mask &&
+                                  sDekoRenderer.alpha_blend && sDekoRenderer.texture_uploads == 1 &&
+                                  sDekoRenderer.texture_upload_width == SM64NX_GFX_TEXTURE_PROBE_WIDTH &&
+                                  sDekoRenderer.texture_upload_height == SM64NX_GFX_TEXTURE_PROBE_HEIGHT &&
+                                  sDekoRenderer.sampler_updates == 1 &&
+                                  sDekoRenderer.selected_texture_ids[0] == texture_id;
+        status.rgba_texture_ok = sDekoRenderer.rgba_texture_ready && sDekoRenderer.rgba_texture_drawn &&
+                                 sDekoRenderer.textured_triangles == 2 && status.finish_render_ok;
         status.draw_triangle_calls = sDekoRenderer.draw_triangle_calls;
         status.drawn_triangles = sDekoRenderer.drawn_triangles;
+        status.textured_triangles = sDekoRenderer.textured_triangles;
+        status.texture_uploads = sDekoRenderer.texture_uploads;
+        status.sampler_updates = sDekoRenderer.sampler_updates;
         svcSleepThread(SM64NX_GFX_DEKO_TRIANGLE_HOLD_NS);
     }
 

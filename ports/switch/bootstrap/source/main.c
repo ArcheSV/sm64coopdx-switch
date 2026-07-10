@@ -150,8 +150,10 @@ static bool deko_probe_all_ok(const Sm64NxDekoProbeStatus* status) {
 
 static bool renderer_lifecycle_probe_all_ok(const Sm64NxGfxRendererLifecycleProbeStatus* status) {
     return status->init_ok && status->start_frame_ok && status->finish_render_ok && status->solid_triangle_ok &&
-           status->dynamic_vbo_ok && status->shutdown_ok && !status->queue_error && status->presented_frames == 1 &&
-           status->draw_triangle_calls == 1 && status->drawn_triangles == 1;
+           status->dynamic_vbo_ok && status->state_surface_ok && status->rgba_texture_ok &&
+           status->shutdown_ok && !status->queue_error && status->presented_frames == 1 &&
+           status->draw_triangle_calls == 1 && status->drawn_triangles == 1 &&
+           status->textured_triangles == 2;
 }
 
 static bool audio_probe_all_ok(const Sm64NxAudioProbeStatus* status) {
@@ -188,8 +190,13 @@ static bool write_bootstrap_status_report_file(const char* report_path,
     fprintf(out, "renderer presented frames: %d\n", renderer_status->presented_frames);
     fprintf(out, "renderer solid triangle: %s\n", renderer_status->solid_triangle_ok ? "ok" : "fail");
     fprintf(out, "renderer dynamic vbo: %s\n", renderer_status->dynamic_vbo_ok ? "ok" : "fail");
+    fprintf(out, "renderer state surface: %s\n", renderer_status->state_surface_ok ? "ok" : "fail");
+    fprintf(out, "renderer rgba texture: %s\n", renderer_status->rgba_texture_ok ? "ok" : "fail");
     fprintf(out, "renderer draw triangle calls: %d\n", renderer_status->draw_triangle_calls);
     fprintf(out, "renderer drawn triangles: %d\n", renderer_status->drawn_triangles);
+    fprintf(out, "renderer textured triangles: %d\n", renderer_status->textured_triangles);
+    fprintf(out, "renderer texture uploads: %d\n", renderer_status->texture_uploads);
+    fprintf(out, "renderer sampler updates: %d\n", renderer_status->sampler_updates);
     fprintf(out, "renderer queue error: %s\n", renderer_status->queue_error ? "yes" : "no");
     fclose(out);
     return true;
@@ -298,11 +305,13 @@ int main(int argc, char* argv[]) {
     print_compact_summary(&fs_probe, &startup_status, &deko_status, &renderer_lifecycle_status,
                           &audio_status, report_ok);
     printf("Deko visible: %d frames, last slot %d\n", deko_status.visible_frame_count, deko_status.acquired_slot);
-    printf("Gfx API: init %s, frame %s, tri %s, vbo %s, present %d\n",
+    printf("Gfx API: init %s frame %s tri %s vbo %s state %s tex %s present %d\n",
            renderer_lifecycle_status.init_ok ? "ok" : "fail",
            renderer_lifecycle_status.start_frame_ok && renderer_lifecycle_status.finish_render_ok ? "ok" : "fail",
            renderer_lifecycle_status.solid_triangle_ok ? "ok" : "fail",
            renderer_lifecycle_status.dynamic_vbo_ok ? "ok" : "fail",
+           renderer_lifecycle_status.state_surface_ok ? "ok" : "fail",
+           renderer_lifecycle_status.rgba_texture_ok ? "ok" : "fail",
            renderer_lifecycle_status.presented_frames);
     printf("Renderer: %s | Input: %s | Raw key: 0x%08x\n",
            gRenderApi->get_name(),
