@@ -458,9 +458,7 @@ static void djui_panel_player_value_changed(UNUSED struct DjuiBase* caller) {
     if (gNetworkPlayers[0].overrideModelIndex == gNetworkPlayers[0].modelIndex) { gNetworkPlayers[0].overrideModelIndex = configPlayerModel; }
 
     gNetworkPlayers[0].modelIndex = configPlayerModel;
-    #if !defined(__SWITCH__)
     network_player_update_model(0);
-    #endif
 
     #if !defined(__SWITCH__)
     if (gNetworkType != NT_NONE) {

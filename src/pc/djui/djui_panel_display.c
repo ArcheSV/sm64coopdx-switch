@@ -16,6 +16,10 @@ static u32 sMsaaOriginal = OPTION_ORIGINAL_UNSET;
 static u32 sGfxBackendOriginal = OPTION_ORIGINAL_UNSET;
 
 static void djui_panel_display_apply(UNUSED struct DjuiBase* caller) {
+#if defined(__SWITCH__)
+    configWindow.w = configSwitchPerformanceMode ? 960 : 1280;
+    configWindow.h = configSwitchPerformanceMode ? 540 : 720;
+#endif
     configWindow.settings_changed = true;
 }
 
@@ -71,6 +75,9 @@ void djui_panel_display_create(struct DjuiBase* caller) {
         djui_checkbox_create(body, DLANG(DISPLAY, FORCE_4BY3), &configForce4By3, djui_panel_display_apply);
         djui_checkbox_create(body, DLANG(DISPLAY, SHOW_FPS), &configShowFPS, NULL);
         djui_checkbox_create(body, DLANG(DISPLAY, VSYNC), &configWindow.vsync, djui_panel_display_apply);
+#if defined(__SWITCH__)
+        djui_checkbox_create(body, "Performance mode (540p)", &configSwitchPerformanceMode, djui_panel_display_apply);
+#endif
 
         if (GAPI_MAX > 1) {
             char* gfxBackendChoices[2] = {
