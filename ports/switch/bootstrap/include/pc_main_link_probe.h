@@ -14,6 +14,8 @@ typedef struct Sm64NxPcStartupProbeStatus {
     bool audio_api_ok;
     bool audio_init_ok;
     bool gfx_init_ok;
+    bool rom_handler_ran_ok;
+    bool rom_handler_no_rom_ok;
 } Sm64NxPcStartupProbeStatus;
 
 bool sm64nx_pc_main_link_probe(void);

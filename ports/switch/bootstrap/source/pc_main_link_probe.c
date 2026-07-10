@@ -31,6 +31,9 @@ Sm64NxPcStartupProbeStatus sm64nx_pc_main_pre_rom_probe(void) {
         gfx_init(gWindowApi, gRenderApi, "SM64CoopDX Switch Bootstrap");
         status.gfx_init_ok = gGfxInited;
     }
+    const bool rom_ready = main_rom_handler();
+    status.rom_handler_ran_ok = true;
+    status.rom_handler_no_rom_ok = !rom_ready && !gRomIsValid;
 
     return status;
 }
