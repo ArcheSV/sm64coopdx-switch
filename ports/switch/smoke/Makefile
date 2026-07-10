@@ -11,9 +11,9 @@ include $(DEVKITPRO)/libnx/switch_rules
 
 TARGET      := sm64coopdx-switch-smoke
 BUILD       := build
-SOURCES     := source
+SOURCES     := source platform/source
 DATA        := data
-INCLUDES    := include
+INCLUDES    := include platform/include
 
 APP_TITLE   := SM64CoopDX Switch Smoke
 APP_AUTHOR  := ArcheSV
