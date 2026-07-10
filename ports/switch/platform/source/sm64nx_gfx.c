@@ -22,12 +22,69 @@
 #define SM64NX_GFX_DEKO_CMDMEM_SIZE (64 * 1024)
 #define SM64NX_GFX_DEKO_VERTEXMEM_SIZE (16 * 1024)
 #define SM64NX_GFX_DEKO_TEXTURE_VBO_OFFSET 4096
+#define SM64NX_GFX_DEKO_DJUI_VBO_OFFSET 8192
 #define SM64NX_GFX_DEKO_TRIANGLE_HOLD_NS 500000000LL
 #define SM64NX_GFX_SIMPLE_VBO_STRIDE_FLOATS 7
+#define SM64NX_GFX_SHADER_POOL_MAX 64
 #define SM64NX_GFX_TEXTURE_PROBE_WIDTH 8
 #define SM64NX_GFX_TEXTURE_PROBE_HEIGHT 8
 #define SM64NX_GFX_G_TX_MIRROR 0x1
 #define SM64NX_GFX_G_TX_CLAMP 0x2
+
+enum {
+    SM64NX_GFX_SHADER_INPUT_1 = 1,
+    SM64NX_GFX_SHADER_INPUT_8 = 8,
+    SM64NX_GFX_SHADER_TEXEL0 = 9,
+    SM64NX_GFX_SHADER_TEXEL0A = 10,
+    SM64NX_GFX_SHADER_TEXEL1 = 11,
+    SM64NX_GFX_SHADER_TEXEL1A = 12,
+};
+
+struct CombineMode {
+    union {
+        struct {
+            uint32_t rgb1;
+            uint32_t alpha1;
+            uint32_t rgb2;
+            uint32_t alpha2;
+        };
+        uint8_t all_values[16];
+    };
+    union {
+        struct {
+            uint8_t use_alpha      : 1;
+            uint8_t use_fog        : 1;
+            uint8_t texture_edge   : 1;
+            uint8_t use_dither     : 1;
+            uint8_t use_2cycle     : 1;
+            uint8_t light_map      : 1;
+            uint8_t world_geometry : 1;
+        };
+        uint32_t flags;
+    };
+    uint64_t hash;
+} __attribute__((packed));
+
+struct ShaderProgram {
+    bool allocated;
+    bool used_textures[2];
+    uint8_t num_inputs;
+    uint64_t hash;
+};
+
+struct ColorCombiner {
+    struct CombineMode cm;
+    struct ShaderProgram* prg;
+    union {
+        uint8_t shader_input_mapping[16];
+        uint64_t shader_input_mapping_as_u64[8];
+    };
+    union {
+        uint8_t shader_commands[16];
+        uint64_t shader_commands_as_u64[8];
+    };
+    uint64_t hash;
+};
 
 typedef struct Sm64NxGfxDekoRendererState {
     bool initialized;
@@ -36,18 +93,22 @@ typedef struct Sm64NxGfxDekoRendererState {
     bool solid_triangle_ready;
     bool dynamic_vbo_ready;
     bool rgba_texture_ready;
-    bool rgba_texture_drawn;
+    bool rgba_texture_triangle_drawn;
+    bool djui_no_rom_frame_drawn;
     bool viewport_set;
     bool scissor_set;
     bool depth_test;
     bool depth_mask;
     bool zmode_decal;
     bool alpha_blend;
+    bool texture_backend_skipped;
     int acquired_slot;
     int presented_frames;
     int draw_triangle_calls;
     int drawn_triangles;
     int textured_triangles;
+    int skipped_textured_triangles;
+    int djui_frame_triangles;
     int texture_uploads;
     int sampler_updates;
     int current_texture_tile;
@@ -60,6 +121,7 @@ typedef struct Sm64NxGfxDekoRendererState {
     bool sampler_linear[2];
     int viewport[4];
     int scissor[4];
+    struct ShaderProgram* active_shader;
     DkDevice device;
     DkMemBlock framebuffer_mem;
     DkImage framebuffers[SM64NX_GFX_DEKO_FB_NUM];
@@ -97,7 +159,15 @@ typedef struct Sm64NxGfxTexturedVboVertex {
 } Sm64NxGfxTexturedVboVertex;
 
 static bool sDekoRendererEnabled = false;
+static bool sTextureBackendEnabled = true;
 static Sm64NxGfxDekoRendererState sDekoRenderer;
+static struct ShaderProgram sShaderPool[SM64NX_GFX_SHADER_POOL_MAX];
+static struct ShaderProgram sFallbackColorShader = {
+    .allocated = true,
+    .used_textures = { false, false },
+    .num_inputs = 1,
+    .hash = 0,
+};
 
 static uint32_t sm64nx_gfx_align_u32(uint64_t value, uint32_t alignment) {
     const uint64_t aligned = (value + alignment - 1) & ~(uint64_t)(alignment - 1);
@@ -154,6 +224,43 @@ static void sm64nx_gfx_deko_destroy(bool preserve_error) {
 static void sm64nx_gfx_deko_mark_error(void) {
     sDekoRenderer.had_error = true;
     sm64nx_gfx_deko_destroy(true);
+}
+
+static void sm64nx_gfx_shader_pool_reset(void) {
+    memset(sShaderPool, 0, sizeof(sShaderPool));
+    sFallbackColorShader.allocated = true;
+    sFallbackColorShader.used_textures[0] = false;
+    sFallbackColorShader.used_textures[1] = false;
+    sFallbackColorShader.num_inputs = 1;
+    sFallbackColorShader.hash = 0;
+}
+
+static struct ShaderProgram* sm64nx_gfx_shader_pool_find(uint64_t hash) {
+    for (size_t i = 0; i < SM64NX_GFX_SHADER_POOL_MAX; i++) {
+        if (sShaderPool[i].allocated && sShaderPool[i].hash == hash) {
+            return &sShaderPool[i];
+        }
+    }
+    return NULL;
+}
+
+static void sm64nx_gfx_shader_extract_features(const struct ColorCombiner* cc, struct ShaderProgram* shader) {
+    shader->num_inputs = 0;
+    shader->used_textures[0] = false;
+    shader->used_textures[1] = false;
+
+    const int command_length = cc->cm.use_2cycle ? 16 : 8;
+    for (int i = 0; i < command_length; i++) {
+        const uint8_t command = cc->shader_commands[i];
+        if (command >= SM64NX_GFX_SHADER_INPUT_1 && command <= SM64NX_GFX_SHADER_INPUT_8 &&
+            command > shader->num_inputs) {
+            shader->num_inputs = command;
+        }
+        shader->used_textures[0] = shader->used_textures[0] ||
+            command == SM64NX_GFX_SHADER_TEXEL0 || command == SM64NX_GFX_SHADER_TEXEL0A;
+        shader->used_textures[1] = shader->used_textures[1] ||
+            command == SM64NX_GFX_SHADER_TEXEL1 || command == SM64NX_GFX_SHADER_TEXEL1A;
+    }
 }
 
 static bool sm64nx_gfx_deko_load_shader(DkShader* shader, const void* shader_data, uint32_t shader_size) {
@@ -399,7 +506,9 @@ static void gfx_switch_wm_swap_buffers_begin(void) {
 }
 
 static void gfx_switch_wm_swap_buffers_end(void) {
-    consoleUpdate(NULL);
+    if (!sDekoRendererEnabled) {
+        consoleUpdate(NULL);
+    }
 }
 
 static double gfx_switch_wm_get_time(void) {
@@ -456,24 +565,44 @@ static void gfx_switch_renderer_unload_shader(struct ShaderProgram* old_prg) {
 }
 
 static void gfx_switch_renderer_load_shader(struct ShaderProgram* new_prg) {
-    (void)new_prg;
+    sDekoRenderer.active_shader = new_prg;
 }
 
 static struct ShaderProgram* gfx_switch_renderer_create_and_load_new_shader(struct ColorCombiner* cc) {
-    (void)cc;
-    return NULL;
+    if (cc == NULL) {
+        sDekoRenderer.active_shader = &sFallbackColorShader;
+        return &sFallbackColorShader;
+    }
+
+    struct ShaderProgram* existing = sm64nx_gfx_shader_pool_find(cc->hash);
+    if (existing != NULL) {
+        sDekoRenderer.active_shader = existing;
+        return existing;
+    }
+
+    for (size_t i = 0; i < SM64NX_GFX_SHADER_POOL_MAX; i++) {
+        if (!sShaderPool[i].allocated) {
+            sShaderPool[i].allocated = true;
+            sShaderPool[i].hash = cc->hash;
+            sm64nx_gfx_shader_extract_features(cc, &sShaderPool[i]);
+            sDekoRenderer.active_shader = &sShaderPool[i];
+            return &sShaderPool[i];
+        }
+    }
+
+    sDekoRenderer.active_shader = &sFallbackColorShader;
+    return &sFallbackColorShader;
 }
 
 static struct ShaderProgram* gfx_switch_renderer_lookup_shader(struct ColorCombiner* cc) {
-    (void)cc;
-    return NULL;
+    return cc != NULL ? sm64nx_gfx_shader_pool_find(cc->hash) : &sFallbackColorShader;
 }
 
 static void gfx_switch_renderer_shader_get_info(struct ShaderProgram* prg, uint8_t* num_inputs, bool used_textures[2]) {
-    (void)prg;
-    *num_inputs = 1;
-    used_textures[0] = false;
-    used_textures[1] = false;
+    const struct ShaderProgram* shader = prg != NULL ? prg : &sFallbackColorShader;
+    *num_inputs = shader->num_inputs;
+    used_textures[0] = shader->used_textures[0];
+    used_textures[1] = shader->used_textures[1];
 }
 
 static uint32_t gfx_switch_renderer_new_texture(void) {
@@ -635,6 +764,15 @@ static void gfx_switch_renderer_upload_texture(const uint8_t* rgba32_buf, int wi
         return;
     }
 
+    if (!sTextureBackendEnabled) {
+        sDekoRenderer.texture_uploads++;
+        sDekoRenderer.texture_upload_width = width;
+        sDekoRenderer.texture_upload_height = height;
+        sDekoRenderer.rgba_texture_ready = true;
+        sDekoRenderer.texture_backend_skipped = true;
+        return;
+    }
+
     if (sDekoRenderer.initialized && !sm64nx_gfx_deko_upload_rgba_texture(rgba32_buf, width, height)) {
         sm64nx_gfx_deko_mark_error();
         return;
@@ -653,6 +791,10 @@ static void gfx_switch_renderer_set_sampler_parameters(int sampler, bool linear_
     sDekoRenderer.sampler_linear[sampler] = linear_filter;
     sDekoRenderer.sampler_cms[sampler] = cms;
     sDekoRenderer.sampler_cmt[sampler] = cmt;
+    if (!sTextureBackendEnabled) {
+        sDekoRenderer.texture_backend_skipped = true;
+        return;
+    }
     if (sDekoRenderer.initialized && sDekoRenderer.rgba_texture_ready &&
         !sm64nx_gfx_deko_update_texture_descriptors(sampler)) {
         sm64nx_gfx_deko_mark_error();
@@ -697,39 +839,88 @@ static void gfx_switch_renderer_draw_triangles(float buf_vbo[], size_t buf_vbo_l
     }
 
     const size_t vertex_count = buf_vbo_num_tris * 3;
-    const size_t required_floats = vertex_count * SM64NX_GFX_SIMPLE_VBO_STRIDE_FLOATS;
-    const size_t required_bytes = vertex_count * sizeof(Sm64NxGfxSimpleVboVertex);
-    if (buf_vbo_len < required_floats || required_bytes > SM64NX_GFX_DEKO_VERTEXMEM_SIZE) {
+    const struct ShaderProgram* shader =
+        sDekoRenderer.active_shader != NULL ? sDekoRenderer.active_shader : &sFallbackColorShader;
+    const bool textured = shader->used_textures[0];
+    const uint8_t shader_inputs = shader->num_inputs;
+    const size_t input_floats = sDekoRenderer.alpha_blend ? 4 : 3;
+    const size_t stride_floats = sDekoRenderer.active_shader == NULL
+        ? SM64NX_GFX_SIMPLE_VBO_STRIDE_FLOATS
+        : 4 + (shader->used_textures[0] ? 2 : 0) + (shader->used_textures[1] ? 2 : 0) +
+          (size_t)shader_inputs * input_floats;
+    const size_t required_floats = vertex_count * stride_floats;
+    const size_t required_bytes = vertex_count * (textured ? sizeof(Sm64NxGfxTexturedVboVertex)
+                                                           : sizeof(Sm64NxGfxSimpleVboVertex));
+    if (buf_vbo_len < required_floats || required_bytes > SM64NX_GFX_DEKO_VERTEXMEM_SIZE ||
+        (textured && !sDekoRenderer.rgba_texture_ready)) {
         sm64nx_gfx_deko_mark_error();
         return;
     }
 
-    Sm64NxGfxSimpleVboVertex* vertices = (Sm64NxGfxSimpleVboVertex*)dkMemBlockGetCpuAddr(sDekoRenderer.vertex_mem);
-    for (size_t i = 0; i < vertex_count; i++) {
-        const float* src = &buf_vbo[i * SM64NX_GFX_SIMPLE_VBO_STRIDE_FLOATS];
-        vertices[i].position[0] = src[0];
-        vertices[i].position[1] = src[1];
-        vertices[i].position[2] = src[2];
-        vertices[i].position[3] = src[3];
-        vertices[i].color[0] = src[4];
-        vertices[i].color[1] = src[5];
-        vertices[i].color[2] = src[6];
+    if (textured && !sTextureBackendEnabled) {
+        sDekoRenderer.draw_triangle_calls++;
+        sDekoRenderer.drawn_triangles += (int)buf_vbo_num_tris;
+        sDekoRenderer.textured_triangles += (int)buf_vbo_num_tris;
+        sDekoRenderer.skipped_textured_triangles += (int)buf_vbo_num_tris;
+        sDekoRenderer.dynamic_vbo_ready = true;
+        sDekoRenderer.texture_backend_skipped = true;
+        return;
     }
 
-    DkShader const* shaders[] = { &sDekoRenderer.vbo_vertex_shader, &sDekoRenderer.fragment_shader };
+    if (textured) {
+        Sm64NxGfxTexturedVboVertex* vertices =
+            (Sm64NxGfxTexturedVboVertex*)dkMemBlockGetCpuAddr(sDekoRenderer.vertex_mem);
+        for (size_t i = 0; i < vertex_count; i++) {
+            const float* src = &buf_vbo[i * stride_floats];
+            vertices[i].position[0] = src[0];
+            vertices[i].position[1] = src[1];
+            vertices[i].position[2] = src[2];
+            vertices[i].position[3] = src[3];
+            vertices[i].texcoord[0] = src[4];
+            vertices[i].texcoord[1] = src[5];
+        }
+    } else {
+        Sm64NxGfxSimpleVboVertex* vertices = (Sm64NxGfxSimpleVboVertex*)dkMemBlockGetCpuAddr(sDekoRenderer.vertex_mem);
+        for (size_t i = 0; i < vertex_count; i++) {
+            const float* src = &buf_vbo[i * stride_floats];
+            vertices[i].position[0] = src[0];
+            vertices[i].position[1] = src[1];
+            vertices[i].position[2] = src[2];
+            vertices[i].position[3] = src[3];
+            vertices[i].color[0] = src[4];
+            vertices[i].color[1] = src[5];
+            vertices[i].color[2] = src[6];
+        }
+    }
+
+    DkShader const* shaders[] = {
+        textured ? &sDekoRenderer.texture_vertex_shader : &sDekoRenderer.vbo_vertex_shader,
+        textured ? &sDekoRenderer.texture_fragment_shader : &sDekoRenderer.fragment_shader,
+    };
     DkRasterizerState rasterizer_state;
     DkColorState color_state;
     DkColorWriteState color_write_state;
-    DkVtxAttribState attrib_state[] = {
-        { 0, 0, offsetof(Sm64NxGfxSimpleVboVertex, position), DkVtxAttribSize_4x32, DkVtxAttribType_Float, 0 },
-        { 0, 0, offsetof(Sm64NxGfxSimpleVboVertex, color), DkVtxAttribSize_3x32, DkVtxAttribType_Float, 0 },
+    DkBlendState blend_state;
+    DkVtxAttribState color_attrib_state[] = {
+        { 0, 0, offsetof(Sm64NxGfxSimpleVboVertex, position),
+          DkVtxAttribSize_4x32, DkVtxAttribType_Float, 0 },
+        { 0, 0, offsetof(Sm64NxGfxSimpleVboVertex, color),
+          DkVtxAttribSize_3x32, DkVtxAttribType_Float, 0 },
+    };
+    DkVtxAttribState texture_attrib_state[] = {
+        { 0, 0, offsetof(Sm64NxGfxTexturedVboVertex, position),
+          DkVtxAttribSize_4x32, DkVtxAttribType_Float, 0 },
+        { 0, 0, offsetof(Sm64NxGfxTexturedVboVertex, texcoord),
+          DkVtxAttribSize_2x32, DkVtxAttribType_Float, 0 },
     };
     DkVtxBufferState buffer_state[] = {
-        { sizeof(Sm64NxGfxSimpleVboVertex), 0 },
+        { textured ? sizeof(Sm64NxGfxTexturedVboVertex) : sizeof(Sm64NxGfxSimpleVboVertex), 0 },
     };
     dkRasterizerStateDefaults(&rasterizer_state);
     dkColorStateDefaults(&color_state);
     dkColorWriteStateDefaults(&color_write_state);
+    dkBlendStateDefaults(&blend_state);
+    dkColorStateSetBlendEnable(&color_state, 0, sDekoRenderer.alpha_blend);
 
     const DkViewport viewport = {
         (float)(sDekoRenderer.viewport_set ? sDekoRenderer.viewport[0] : 0),
@@ -752,10 +943,17 @@ static void gfx_switch_renderer_draw_triangles(float buf_vbo[], size_t buf_vbo_l
     dkCmdBufBindRasterizerState(sDekoRenderer.command_buffer, &rasterizer_state);
     dkCmdBufBindColorState(sDekoRenderer.command_buffer, &color_state);
     dkCmdBufBindColorWriteState(sDekoRenderer.command_buffer, &color_write_state);
+    dkCmdBufBindBlendState(sDekoRenderer.command_buffer, 0, &blend_state);
+    if (textured) {
+        const DkResHandle texture_handle = dkMakeTextureHandle(0, 0);
+        dkCmdBufBindTexture(sDekoRenderer.command_buffer, DkStage_Fragment, 0, texture_handle);
+    }
     dkCmdBufBindVtxBuffer(sDekoRenderer.command_buffer, 0, dkMemBlockGetGpuAddr(sDekoRenderer.vertex_mem),
                           (uint32_t)required_bytes);
-    dkCmdBufBindVtxAttribState(sDekoRenderer.command_buffer, attrib_state,
-                               sizeof(attrib_state) / sizeof(attrib_state[0]));
+    dkCmdBufBindVtxAttribState(sDekoRenderer.command_buffer,
+                               textured ? texture_attrib_state : color_attrib_state,
+                               textured ? sizeof(texture_attrib_state) / sizeof(texture_attrib_state[0])
+                                        : sizeof(color_attrib_state) / sizeof(color_attrib_state[0]));
     dkCmdBufBindVtxBufferState(sDekoRenderer.command_buffer, buffer_state,
                                sizeof(buffer_state) / sizeof(buffer_state[0]));
     dkCmdBufDraw(sDekoRenderer.command_buffer, DkPrimitive_Triangles, (uint32_t)vertex_count, 1, 0, 0);
@@ -773,15 +971,18 @@ static void gfx_switch_renderer_draw_triangles(float buf_vbo[], size_t buf_vbo_l
 
     sDekoRenderer.draw_triangle_calls++;
     sDekoRenderer.drawn_triangles += (int)buf_vbo_num_tris;
+    if (textured) {
+        sDekoRenderer.textured_triangles += (int)buf_vbo_num_tris;
+    }
     sDekoRenderer.dynamic_vbo_ready = true;
 }
 
-static void sm64nx_gfx_deko_draw_rgba_texture_probe(void) {
+static void sm64nx_gfx_deko_draw_rgba_texture_triangle_probe(void) {
     if (!sDekoRenderer.initialized || !sDekoRenderer.frame_active || !sDekoRenderer.rgba_texture_ready) {
         return;
     }
 
-    const size_t vertex_count = 6;
+    const size_t vertex_count = 3;
     const size_t required_bytes = vertex_count * sizeof(Sm64NxGfxTexturedVboVertex);
     if (SM64NX_GFX_DEKO_TEXTURE_VBO_OFFSET + required_bytes > SM64NX_GFX_DEKO_VERTEXMEM_SIZE) {
         sm64nx_gfx_deko_mark_error();
@@ -791,15 +992,12 @@ static void sm64nx_gfx_deko_draw_rgba_texture_probe(void) {
     Sm64NxGfxTexturedVboVertex* vertices =
         (Sm64NxGfxTexturedVboVertex*)((uint8_t*)dkMemBlockGetCpuAddr(sDekoRenderer.vertex_mem) +
                                       SM64NX_GFX_DEKO_TEXTURE_VBO_OFFSET);
-    const Sm64NxGfxTexturedVboVertex quad[] = {
-        { { -0.80f,  0.80f, 0.0f, 1.0f }, { 0.0f, 0.0f } },
-        { {  0.80f,  0.80f, 0.0f, 1.0f }, { 1.0f, 0.0f } },
-        { {  0.80f, -0.80f, 0.0f, 1.0f }, { 1.0f, 1.0f } },
-        { { -0.80f,  0.80f, 0.0f, 1.0f }, { 0.0f, 0.0f } },
-        { {  0.80f, -0.80f, 0.0f, 1.0f }, { 1.0f, 1.0f } },
-        { { -0.80f, -0.80f, 0.0f, 1.0f }, { 0.0f, 1.0f } },
+    const Sm64NxGfxTexturedVboVertex triangle[] = {
+        { { -0.90f,  0.75f, 0.0f, 1.0f }, { 0.0f, 0.0f } },
+        { { -0.15f, -0.75f, 0.0f, 1.0f }, { 1.0f, 1.0f } },
+        { { -0.95f, -0.65f, 0.0f, 1.0f }, { 0.0f, 1.0f } },
     };
-    memcpy(vertices, quad, sizeof(quad));
+    memcpy(vertices, triangle, sizeof(triangle));
 
     DkShader const* shaders[] = { &sDekoRenderer.texture_vertex_shader,
                                   &sDekoRenderer.texture_fragment_shader };
@@ -862,16 +1060,119 @@ static void sm64nx_gfx_deko_draw_rgba_texture_probe(void) {
     }
 
     dkQueueSubmitCommands(sDekoRenderer.queue, texture_cmd);
+    dkQueueWaitIdle(sDekoRenderer.queue);
     if (dkQueueIsInErrorState(sDekoRenderer.queue)) {
         sm64nx_gfx_deko_mark_error();
         return;
     }
 
-    sDekoRenderer.rgba_texture_drawn = true;
-    sDekoRenderer.textured_triangles += 2;
+    sDekoRenderer.rgba_texture_triangle_drawn = true;
+    sDekoRenderer.textured_triangles += 1;
+}
+
+static void sm64nx_gfx_deko_write_rect_vertices(Sm64NxGfxSimpleVboVertex* vertices, size_t* index,
+                                                float x0, float y0, float x1, float y1,
+                                                float r, float g, float b) {
+    const Sm64NxGfxSimpleVboVertex rect[] = {
+        { { x0, y1, 0.0f, 1.0f }, { r, g, b } },
+        { { x1, y1, 0.0f, 1.0f }, { r, g, b } },
+        { { x1, y0, 0.0f, 1.0f }, { r, g, b } },
+        { { x0, y1, 0.0f, 1.0f }, { r, g, b } },
+        { { x1, y0, 0.0f, 1.0f }, { r, g, b } },
+        { { x0, y0, 0.0f, 1.0f }, { r, g, b } },
+    };
+    memcpy(&vertices[*index], rect, sizeof(rect));
+    *index += sizeof(rect) / sizeof(rect[0]);
+}
+
+static void sm64nx_gfx_deko_draw_djui_no_rom_frame_probe(void) {
+    if (!sDekoRenderer.initialized || !sDekoRenderer.frame_active) {
+        return;
+    }
+
+    const size_t rect_count = 4;
+    const size_t vertex_count = rect_count * 6;
+    const size_t required_bytes = vertex_count * sizeof(Sm64NxGfxSimpleVboVertex);
+    if (SM64NX_GFX_DEKO_DJUI_VBO_OFFSET + required_bytes > SM64NX_GFX_DEKO_VERTEXMEM_SIZE) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    Sm64NxGfxSimpleVboVertex* vertices =
+        (Sm64NxGfxSimpleVboVertex*)((uint8_t*)dkMemBlockGetCpuAddr(sDekoRenderer.vertex_mem) +
+                                    SM64NX_GFX_DEKO_DJUI_VBO_OFFSET);
+    size_t index = 0;
+    sm64nx_gfx_deko_write_rect_vertices(vertices, &index, 0.05f, -0.55f, 0.95f, 0.55f, 0.08f, 0.09f, 0.11f);
+    sm64nx_gfx_deko_write_rect_vertices(vertices, &index, 0.05f,  0.30f, 0.95f, 0.55f, 0.05f, 0.34f, 0.74f);
+    sm64nx_gfx_deko_write_rect_vertices(vertices, &index, 0.18f, -0.20f, 0.82f, -0.05f, 0.22f, 0.24f, 0.27f);
+    sm64nx_gfx_deko_write_rect_vertices(vertices, &index, 0.18f, -0.20f, 0.60f, -0.05f, 0.10f, 0.72f, 0.35f);
+
+    DkShader const* shaders[] = { &sDekoRenderer.vbo_vertex_shader, &sDekoRenderer.fragment_shader };
+    DkRasterizerState rasterizer_state;
+    DkColorState color_state;
+    DkColorWriteState color_write_state;
+    DkVtxAttribState attrib_state[] = {
+        { 0, 0, offsetof(Sm64NxGfxSimpleVboVertex, position), DkVtxAttribSize_4x32, DkVtxAttribType_Float, 0 },
+        { 0, 0, offsetof(Sm64NxGfxSimpleVboVertex, color), DkVtxAttribSize_3x32, DkVtxAttribType_Float, 0 },
+    };
+    DkVtxBufferState buffer_state[] = {
+        { sizeof(Sm64NxGfxSimpleVboVertex), 0 },
+    };
+    dkRasterizerStateDefaults(&rasterizer_state);
+    dkColorStateDefaults(&color_state);
+    dkColorWriteStateDefaults(&color_write_state);
+
+    const DkViewport viewport = {
+        (float)(sDekoRenderer.viewport_set ? sDekoRenderer.viewport[0] : 0),
+        (float)(sDekoRenderer.viewport_set ? sDekoRenderer.viewport[1] : 0),
+        (float)(sDekoRenderer.viewport_set ? sDekoRenderer.viewport[2] : SM64NX_GFX_DEKO_FB_WIDTH),
+        (float)(sDekoRenderer.viewport_set ? sDekoRenderer.viewport[3] : SM64NX_GFX_DEKO_FB_HEIGHT),
+        0.0f,
+        1.0f,
+    };
+    const DkScissor scissor = {
+        sDekoRenderer.scissor_set ? sDekoRenderer.scissor[0] : 0,
+        sDekoRenderer.scissor_set ? sDekoRenderer.scissor[1] : 0,
+        sDekoRenderer.scissor_set ? sDekoRenderer.scissor[2] : SM64NX_GFX_DEKO_FB_WIDTH,
+        sDekoRenderer.scissor_set ? sDekoRenderer.scissor[3] : SM64NX_GFX_DEKO_FB_HEIGHT,
+    };
+
+    dkCmdBufSetViewports(sDekoRenderer.command_buffer, 0, &viewport, 1);
+    dkCmdBufSetScissors(sDekoRenderer.command_buffer, 0, &scissor, 1);
+    dkCmdBufBindShaders(sDekoRenderer.command_buffer, DkStageFlag_GraphicsMask, shaders,
+                        sizeof(shaders) / sizeof(shaders[0]));
+    dkCmdBufBindRasterizerState(sDekoRenderer.command_buffer, &rasterizer_state);
+    dkCmdBufBindColorState(sDekoRenderer.command_buffer, &color_state);
+    dkCmdBufBindColorWriteState(sDekoRenderer.command_buffer, &color_write_state);
+    dkCmdBufBindVtxBuffer(sDekoRenderer.command_buffer,
+                          0,
+                          dkMemBlockGetGpuAddr(sDekoRenderer.vertex_mem) + SM64NX_GFX_DEKO_DJUI_VBO_OFFSET,
+                          (uint32_t)required_bytes);
+    dkCmdBufBindVtxAttribState(sDekoRenderer.command_buffer, attrib_state,
+                               sizeof(attrib_state) / sizeof(attrib_state[0]));
+    dkCmdBufBindVtxBufferState(sDekoRenderer.command_buffer, buffer_state,
+                               sizeof(buffer_state) / sizeof(buffer_state[0]));
+    dkCmdBufDraw(sDekoRenderer.command_buffer, DkPrimitive_Triangles, (uint32_t)vertex_count, 1, 0, 0);
+
+    DkCmdList djui_cmd = dkCmdBufFinishList(sDekoRenderer.command_buffer);
+    if (djui_cmd == 0) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    dkQueueSubmitCommands(sDekoRenderer.queue, djui_cmd);
+    dkQueueWaitIdle(sDekoRenderer.queue);
+    if (dkQueueIsInErrorState(sDekoRenderer.queue)) {
+        sm64nx_gfx_deko_mark_error();
+        return;
+    }
+
+    sDekoRenderer.djui_no_rom_frame_drawn = true;
+    sDekoRenderer.djui_frame_triangles += (int)(vertex_count / 3);
 }
 
 static void gfx_switch_renderer_init(void) {
+    sm64nx_gfx_shader_pool_reset();
     if (sDekoRendererEnabled) {
         sm64nx_gfx_deko_init();
     }
@@ -927,6 +1228,37 @@ static void gfx_switch_renderer_shutdown(void) {
     sm64nx_gfx_deko_destroy(false);
 }
 
+void sm64nx_gfx_renderer_set_deko_probe_enabled(bool enabled) {
+    sDekoRendererEnabled = enabled;
+}
+
+void sm64nx_gfx_renderer_set_texture_backend_enabled(bool enabled) {
+    sTextureBackendEnabled = enabled;
+}
+
+void sm64nx_gfx_renderer_hold_probe_frame(void) {
+    svcSleepThread(SM64NX_GFX_DEKO_TRIANGLE_HOLD_NS);
+}
+
+Sm64NxGfxPcFrameProbeStatus sm64nx_gfx_renderer_snapshot_pc_frame_probe(void) {
+    Sm64NxGfxPcFrameProbeStatus status = { 0 };
+    status.init_ok = sDekoRenderer.initialized && !sDekoRenderer.had_error;
+    status.texture_backend_skipped = sDekoRenderer.texture_backend_skipped;
+    status.presented_frames = sDekoRenderer.presented_frames;
+    status.draw_triangle_calls = sDekoRenderer.draw_triangle_calls;
+    status.drawn_triangles = sDekoRenderer.drawn_triangles;
+    status.textured_triangles = sDekoRenderer.textured_triangles;
+    status.skipped_textured_triangles = sDekoRenderer.skipped_textured_triangles;
+    status.texture_uploads = sDekoRenderer.texture_uploads;
+    status.sampler_updates = sDekoRenderer.sampler_updates;
+    status.queue_error = sDekoRenderer.had_error;
+    status.finish_ok = status.presented_frames == 1 && !sDekoRenderer.frame_active && !sDekoRenderer.had_error;
+    status.run_ok = status.draw_triangle_calls >= 1 && status.drawn_triangles >= 2 &&
+                    !sDekoRenderer.had_error;
+    status.shutdown_ok = !sDekoRenderer.initialized && sDekoRenderer.device == NULL;
+    return status;
+}
+
 Sm64NxGfxRendererLifecycleProbeStatus sm64nx_gfx_renderer_lifecycle_probe(void) {
     Sm64NxGfxRendererLifecycleProbeStatus status = { 0 };
 
@@ -972,7 +1304,8 @@ Sm64NxGfxRendererLifecycleProbeStatus sm64nx_gfx_renderer_lifecycle_probe(void) 
         gfx_switch_renderer_api.draw_triangles(simple_vbo,
                                                sizeof(simple_vbo) / sizeof(simple_vbo[0]),
                                                1);
-        sm64nx_gfx_deko_draw_rgba_texture_probe();
+        sm64nx_gfx_deko_draw_rgba_texture_triangle_probe();
+        sm64nx_gfx_deko_draw_djui_no_rom_frame_probe();
 
         gfx_switch_renderer_api.end_frame();
         gfx_switch_renderer_api.finish_render();
@@ -988,11 +1321,15 @@ Sm64NxGfxRendererLifecycleProbeStatus sm64nx_gfx_renderer_lifecycle_probe(void) 
                                   sDekoRenderer.texture_upload_height == SM64NX_GFX_TEXTURE_PROBE_HEIGHT &&
                                   sDekoRenderer.sampler_updates == 1 &&
                                   sDekoRenderer.selected_texture_ids[0] == texture_id;
-        status.rgba_texture_ok = sDekoRenderer.rgba_texture_ready && sDekoRenderer.rgba_texture_drawn &&
-                                 sDekoRenderer.textured_triangles == 2 && status.finish_render_ok;
+        status.rgba_texture_ok = sDekoRenderer.rgba_texture_ready && sDekoRenderer.rgba_texture_triangle_drawn &&
+                                 sDekoRenderer.textured_triangles == 1 && status.finish_render_ok;
+        status.djui_no_rom_frame_ok = sDekoRenderer.djui_no_rom_frame_drawn &&
+                                      sDekoRenderer.djui_frame_triangles == 8 &&
+                                      status.finish_render_ok;
         status.draw_triangle_calls = sDekoRenderer.draw_triangle_calls;
         status.drawn_triangles = sDekoRenderer.drawn_triangles;
         status.textured_triangles = sDekoRenderer.textured_triangles;
+        status.djui_frame_triangles = sDekoRenderer.djui_frame_triangles;
         status.texture_uploads = sDekoRenderer.texture_uploads;
         status.sampler_updates = sDekoRenderer.sampler_updates;
         svcSleepThread(SM64NX_GFX_DEKO_TRIANGLE_HOLD_NS);

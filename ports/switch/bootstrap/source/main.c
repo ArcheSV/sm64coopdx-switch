@@ -9,6 +9,7 @@
 #include "pc/fs/fs.h"
 #include "pc/gfx/gfx_rendering_api.h"
 #include "pc/gfx/gfx_window_manager_api.h"
+#include "game_init_link_probe.h"
 #include "pc_main_link_probe.h"
 #include "sm64nx_audio.h"
 #include "sm64nx_controller.h"
@@ -151,9 +152,30 @@ static bool deko_probe_all_ok(const Sm64NxDekoProbeStatus* status) {
 static bool renderer_lifecycle_probe_all_ok(const Sm64NxGfxRendererLifecycleProbeStatus* status) {
     return status->init_ok && status->start_frame_ok && status->finish_render_ok && status->solid_triangle_ok &&
            status->dynamic_vbo_ok && status->state_surface_ok && status->rgba_texture_ok &&
-           status->shutdown_ok && !status->queue_error && status->presented_frames == 1 &&
+           status->djui_no_rom_frame_ok && status->shutdown_ok && !status->queue_error && status->presented_frames == 1 &&
            status->draw_triangle_calls == 1 && status->drawn_triangles == 1 &&
-           status->textured_triangles == 2;
+           status->textured_triangles == 1 && status->djui_frame_triangles == 8;
+}
+
+static bool pc_frame_probe_all_ok(const Sm64NxGfxPcFrameProbeStatus* status) {
+    const bool base_ok = status->init_ok && status->run_ok && status->finish_ok && status->shutdown_ok &&
+                         !status->queue_error && status->presented_frames == 1 &&
+                         status->draw_triangle_calls >= 1 && status->drawn_triangles >= 8;
+    const bool color_only_ok = status->textured_triangles == 0 && status->texture_uploads == 0 &&
+                               status->sampler_updates == 0 && !status->texture_backend_skipped;
+    const bool override_execute_ok = status->textured_triangles == 0 && status->texture_uploads >= 1 &&
+                                     status->texture_backend_skipped && status->skipped_textured_triangles == 0;
+    const bool texture_parse_ok = status->drawn_triangles >= 10 && status->textured_triangles >= 2 &&
+                                  status->texture_uploads >= 1 && status->sampler_updates >= 1 &&
+                                  status->texture_backend_skipped && status->skipped_textured_triangles >= 2;
+    const bool texture_draw_ok = status->drawn_triangles >= 10 && status->textured_triangles >= 2 &&
+                                 status->texture_uploads >= 1 && status->sampler_updates >= 1 &&
+                                 !status->texture_backend_skipped && status->skipped_textured_triangles == 0;
+    return base_ok && (color_only_ok || override_execute_ok || texture_parse_ok || texture_draw_ok);
+}
+
+static bool game_init_probe_all_ok(const Sm64NxGameInitProbeStatus* status) {
+    return status->link_ok && status->controller_globals_ok && status->adjust_analog_ok;
 }
 
 static bool audio_probe_all_ok(const Sm64NxAudioProbeStatus* status) {
@@ -163,8 +185,10 @@ static bool audio_probe_all_ok(const Sm64NxAudioProbeStatus* status) {
 static bool write_bootstrap_status_report_file(const char* report_path,
                                                const BootstrapFsProbe* fs_status,
                                                const Sm64NxPcStartupProbeStatus* startup_status,
+                                               const Sm64NxGameInitProbeStatus* game_init_status,
                                                const Sm64NxDekoProbeStatus* deko_status,
                                                const Sm64NxGfxRendererLifecycleProbeStatus* renderer_status,
+                                               const Sm64NxGfxPcFrameProbeStatus* pc_frame_status,
                                                const Sm64NxAudioProbeStatus* audio_status,
                                                const Sm64NxControllerSnapshot* controller_status,
                                                uint32_t raw_key) {
@@ -177,11 +201,19 @@ static bool write_bootstrap_status_report_file(const char* report_path,
     fprintf(out, "report path: %s\n", report_path);
     fprintf(out, "fs: %s\n", fs_probe_all_ok(fs_status) ? "ok" : "fail");
     fprintf(out, "startup: %s\n", startup_probe_all_ok(startup_status) ? "ok" : "fail");
+    fprintf(out, "game init link: %s\n", game_init_probe_all_ok(game_init_status) ? "ok" : "fail");
     fprintf(out, "deko3d: %s\n", deko_probe_all_ok(deko_status) ? "ok" : "fail");
     fprintf(out, "renderer lifecycle: %s\n", renderer_lifecycle_probe_all_ok(renderer_status) ? "ok" : "fail");
+    fprintf(out, "gfx_pc displaylist frame: %s\n", pc_frame_probe_all_ok(pc_frame_status) ? "ok" : "fail");
     fprintf(out, "audio: %s\n", audio_probe_all_ok(audio_status) ? "ok" : "fail");
     fprintf(out, "input connected: %s\n", controller_status->connected ? "yes" : "no");
     fprintf(out, "raw key: 0x%08x\n", raw_key);
+    fprintf(out, "game controller globals: %s\n", game_init_status->controller_globals_ok ? "ok" : "fail");
+    fprintf(out, "game adjust analog: %s\n", game_init_status->adjust_analog_ok ? "ok" : "fail");
+    fprintf(out, "game adjusted stick: %.2f, %.2f mag %.2f\n",
+            game_init_status->stick_x,
+            game_init_status->stick_y,
+            game_init_status->stick_mag);
     fprintf(out, "deko acquired slot: %d\n", deko_status->acquired_slot);
     fprintf(out, "deko present count: %d\n", deko_status->present_count);
     fprintf(out, "deko visible frame count: %d\n", deko_status->visible_frame_count);
@@ -192,20 +224,36 @@ static bool write_bootstrap_status_report_file(const char* report_path,
     fprintf(out, "renderer dynamic vbo: %s\n", renderer_status->dynamic_vbo_ok ? "ok" : "fail");
     fprintf(out, "renderer state surface: %s\n", renderer_status->state_surface_ok ? "ok" : "fail");
     fprintf(out, "renderer rgba texture: %s\n", renderer_status->rgba_texture_ok ? "ok" : "fail");
+    fprintf(out, "renderer djui no-rom frame: %s\n", renderer_status->djui_no_rom_frame_ok ? "ok" : "fail");
     fprintf(out, "renderer draw triangle calls: %d\n", renderer_status->draw_triangle_calls);
     fprintf(out, "renderer drawn triangles: %d\n", renderer_status->drawn_triangles);
     fprintf(out, "renderer textured triangles: %d\n", renderer_status->textured_triangles);
+    fprintf(out, "renderer djui frame triangles: %d\n", renderer_status->djui_frame_triangles);
     fprintf(out, "renderer texture uploads: %d\n", renderer_status->texture_uploads);
     fprintf(out, "renderer sampler updates: %d\n", renderer_status->sampler_updates);
     fprintf(out, "renderer queue error: %s\n", renderer_status->queue_error ? "yes" : "no");
+    fprintf(out, "gfx_pc frame init: %s\n", pc_frame_status->init_ok ? "ok" : "fail");
+    fprintf(out, "gfx_pc frame run: %s\n", pc_frame_status->run_ok ? "ok" : "fail");
+    fprintf(out, "gfx_pc frame finish: %s\n", pc_frame_status->finish_ok ? "ok" : "fail");
+    fprintf(out, "gfx_pc frame shutdown: %s\n", pc_frame_status->shutdown_ok ? "ok" : "fail");
+    fprintf(out, "gfx_pc frame presented frames: %d\n", pc_frame_status->presented_frames);
+    fprintf(out, "gfx_pc frame drawn triangles: %d\n", pc_frame_status->drawn_triangles);
+    fprintf(out, "gfx_pc frame textured triangles: %d\n", pc_frame_status->textured_triangles);
+    fprintf(out, "gfx_pc frame skipped textured triangles: %d\n", pc_frame_status->skipped_textured_triangles);
+    fprintf(out, "gfx_pc frame texture uploads: %d\n", pc_frame_status->texture_uploads);
+    fprintf(out, "gfx_pc frame sampler updates: %d\n", pc_frame_status->sampler_updates);
+    fprintf(out, "gfx_pc frame texture backend skipped: %s\n", pc_frame_status->texture_backend_skipped ? "yes" : "no");
+    fprintf(out, "gfx_pc frame queue error: %s\n", pc_frame_status->queue_error ? "yes" : "no");
     fclose(out);
     return true;
 }
 
 static bool write_bootstrap_status_report(const BootstrapFsProbe* fs_status,
                                           const Sm64NxPcStartupProbeStatus* startup_status,
+                                          const Sm64NxGameInitProbeStatus* game_init_status,
                                           const Sm64NxDekoProbeStatus* deko_status,
                                           const Sm64NxGfxRendererLifecycleProbeStatus* renderer_status,
+                                          const Sm64NxGfxPcFrameProbeStatus* pc_frame_status,
                                           const Sm64NxAudioProbeStatus* audio_status,
                                           const Sm64NxControllerSnapshot* controller_status,
                                           uint32_t raw_key,
@@ -223,8 +271,9 @@ static bool write_bootstrap_status_report(const BootstrapFsProbe* fs_status,
             continue;
         }
 
-        if (write_bootstrap_status_report_file(report_path, fs_status, startup_status, deko_status,
-                                               renderer_status, audio_status, controller_status, raw_key)) {
+        if (write_bootstrap_status_report_file(report_path, fs_status, startup_status, game_init_status, deko_status,
+                                               renderer_status, pc_frame_status, audio_status,
+                                               controller_status, raw_key)) {
             snprintf(written_path, written_path_size, "%s", report_path);
             return true;
         }
@@ -236,15 +285,19 @@ static bool write_bootstrap_status_report(const BootstrapFsProbe* fs_status,
 
 static void print_compact_summary(const BootstrapFsProbe* fs_status,
                                   const Sm64NxPcStartupProbeStatus* startup_status,
+                                  const Sm64NxGameInitProbeStatus* game_init_status,
                                   const Sm64NxDekoProbeStatus* deko_status,
                                   const Sm64NxGfxRendererLifecycleProbeStatus* renderer_status,
+                                  const Sm64NxGfxPcFrameProbeStatus* pc_frame_status,
                                   const Sm64NxAudioProbeStatus* audio_status,
                                   bool report_ok) {
-    printf("Summary: fs:%s startup:%s deko:%s gfxapi:%s audio:%s report:%s\n",
+    printf("Summary: fs:%s startup:%s game:%s deko:%s gfxapi:%s pcgfx:%s audio:%s report:%s\n",
            fs_probe_all_ok(fs_status) ? "ok" : "fail",
            startup_probe_all_ok(startup_status) ? "ok" : "fail",
+           game_init_probe_all_ok(game_init_status) ? "ok" : "fail",
            deko_probe_all_ok(deko_status) ? "ok" : "fail",
            renderer_lifecycle_probe_all_ok(renderer_status) ? "ok" : "fail",
+           pc_frame_probe_all_ok(pc_frame_status) ? "ok" : "fail",
            audio_probe_all_ok(audio_status) ? "ok" : "fail",
            report_ok ? "ok" : "fail");
 }
@@ -267,12 +320,14 @@ int main(int argc, char* argv[]) {
 
     const Sm64NxDekoProbeStatus deko_status = sm64nx_deko_probe_clear();
     const Sm64NxGfxRendererLifecycleProbeStatus renderer_lifecycle_status = sm64nx_gfx_renderer_lifecycle_probe();
+    const Sm64NxGfxPcFrameProbeStatus pc_frame_status = sm64nx_gfx_pc_displaylist_frame_probe();
 
     consoleInit(NULL);
 
     Sm64NxPlatformStatus platform;
     const bool platform_ok = sm64nx_platform_init(&platform);
     const Sm64NxPcStartupProbeStatus startup_status = sm64nx_pc_main_pre_rom_probe();
+    const Sm64NxGameInitProbeStatus game_init_status = sm64nx_game_init_link_probe();
     sm64nx_controller_init();
 
     printf("SM64CoopDX Switch bootstrap\n");
@@ -287,8 +342,8 @@ int main(int argc, char* argv[]) {
     const uint32_t raw_key = controller_get_raw_key();
     const Sm64NxAudioProbeStatus audio_status = sm64nx_audio_probe_play_tone(440);
     char report_path[BOOTSTRAP_STATUS_REPORT_PATH_SIZE] = BOOTSTRAP_STATUS_REPORT_PATH;
-    const bool report_ok = write_bootstrap_status_report(&fs_probe, &startup_status, &deko_status,
-                                                         &renderer_lifecycle_status, &audio_status,
+    const bool report_ok = write_bootstrap_status_report(&fs_probe, &startup_status, &game_init_status, &deko_status,
+                                                         &renderer_lifecycle_status, &pc_frame_status, &audio_status,
                                                          &controller_status, raw_key,
                                                          report_path, sizeof(report_path));
 
@@ -302,17 +357,33 @@ int main(int argc, char* argv[]) {
     consoleClear();
     printf("\x1b[1;1H");
     printf("SM64CoopDX Switch bootstrap\n");
-    print_compact_summary(&fs_probe, &startup_status, &deko_status, &renderer_lifecycle_status,
-                          &audio_status, report_ok);
+    print_compact_summary(&fs_probe, &startup_status, &game_init_status, &deko_status, &renderer_lifecycle_status,
+                          &pc_frame_status, &audio_status, report_ok);
     printf("Deko visible: %d frames, last slot %d\n", deko_status.visible_frame_count, deko_status.acquired_slot);
-    printf("Gfx API: init %s frame %s tri %s vbo %s state %s tex %s present %d\n",
+    printf("Gfx API: init %s frame %s tri %s vbo %s state %s tex %s djui %s p%d\n",
            renderer_lifecycle_status.init_ok ? "ok" : "fail",
            renderer_lifecycle_status.start_frame_ok && renderer_lifecycle_status.finish_render_ok ? "ok" : "fail",
            renderer_lifecycle_status.solid_triangle_ok ? "ok" : "fail",
            renderer_lifecycle_status.dynamic_vbo_ok ? "ok" : "fail",
            renderer_lifecycle_status.state_surface_ok ? "ok" : "fail",
            renderer_lifecycle_status.rgba_texture_ok ? "ok" : "fail",
+           renderer_lifecycle_status.djui_no_rom_frame_ok ? "ok" : "fail",
            renderer_lifecycle_status.presented_frames);
+    printf("Gfx PC: init %s run %s frame %s shutdown %s tris %d tex %d skip %d\n",
+           pc_frame_status.init_ok ? "ok" : "fail",
+           pc_frame_status.run_ok ? "ok" : "fail",
+           pc_frame_status.finish_ok ? "ok" : "fail",
+           pc_frame_status.shutdown_ok ? "ok" : "fail",
+           pc_frame_status.drawn_triangles,
+           pc_frame_status.textured_triangles,
+           pc_frame_status.skipped_textured_triangles);
+    printf("Game init: link %s ctrl %s analog %s (%.0f, %.0f m%.0f)\n",
+           game_init_status.link_ok ? "ok" : "fail",
+           game_init_status.controller_globals_ok ? "ok" : "fail",
+           game_init_status.adjust_analog_ok ? "ok" : "fail",
+           game_init_status.stick_x,
+           game_init_status.stick_y,
+           game_init_status.stick_mag);
     printf("Renderer: %s | Input: %s | Raw key: 0x%08x\n",
            gRenderApi->get_name(),
            controller_status.connected ? "connected" : "not connected",
