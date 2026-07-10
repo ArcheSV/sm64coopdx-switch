@@ -19,6 +19,7 @@ extern struct AudioAPI* gAudioApi;
 extern struct GfxWindowManagerAPI* gWindowApi;
 extern struct GfxRenderingAPI* gRenderApi;
 
+void gfx_shutdown(void);
 uint32_t controller_get_raw_key(void);
 
 typedef struct BootstrapFsProbe {
@@ -86,6 +87,7 @@ static void print_runtime_probe_status(const Sm64NxAudioProbeStatus* audio_statu
     printf("  window api:     %s\n", startup_status->window_api_ok ? "Switch" : "unexpected");
     printf("  renderer api:   %s\n", startup_status->render_api_ok ? "Switch" : "unexpected");
     printf("  audio api:      %s\n", startup_status->audio_api_ok ? "Switch" : "unexpected");
+    printf("  gfx init:       %s\n", startup_status->gfx_init_ok ? "ok" : "fail");
     printf("  controller API: raw key 0x%08x\n", raw_key);
     printf("  wm dimensions:  %ux%u\n", width, height);
     printf("  renderer:       %s\n", gRenderApi->get_name());
@@ -122,8 +124,6 @@ int main(int argc, char* argv[]) {
     Sm64NxPlatformStatus platform;
     const bool platform_ok = sm64nx_platform_init(&platform);
     const Sm64NxPcStartupProbeStatus startup_status = sm64nx_pc_main_pre_rom_probe();
-    gWindowApi->init("SM64CoopDX Switch Bootstrap");
-    gRenderApi->init();
     sm64nx_controller_init();
 
     printf("SM64CoopDX Switch bootstrap\n");
@@ -164,12 +164,7 @@ int main(int argc, char* argv[]) {
     if (gAudioApi != NULL && gAudioApi->shutdown != NULL) {
         gAudioApi->shutdown();
     }
-    if (gRenderApi != NULL && gRenderApi->shutdown != NULL) {
-        gRenderApi->shutdown();
-    }
-    if (gWindowApi != NULL && gWindowApi->shutdown != NULL) {
-        gWindowApi->shutdown();
-    }
+    gfx_shutdown();
     sm64nx_platform_exit();
     consoleExit(NULL);
     return 0;

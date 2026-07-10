@@ -27,6 +27,10 @@ Sm64NxPcStartupProbeStatus sm64nx_pc_main_pre_rom_probe(void) {
     status.audio_api_ok = gAudioApi == &audio_switch;
     status.audio_init_ok = status.audio_api_ok;
     status.backend_select_ok = status.window_api_ok && status.render_api_ok && status.audio_init_ok;
+    if (status.backend_select_ok) {
+        gfx_init(gWindowApi, gRenderApi, "SM64CoopDX Switch Bootstrap");
+        status.gfx_init_ok = gGfxInited;
+    }
 
     return status;
 }
