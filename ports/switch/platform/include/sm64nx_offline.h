@@ -9,3 +9,4 @@ void sm64nx_offline_network_init(void);
 void sm64nx_offline_update(void);
 void sm64nx_offline_apply_settings(void);
 void sm64nx_offline_start_game(void);
+void sm64nx_offline_leave_game(void);

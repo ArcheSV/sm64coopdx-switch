@@ -17,6 +17,8 @@
 #include "pc/pc_main.h"
 #if !defined(__SWITCH__)
 #include "pc/network/network.h"
+#else
+#include "sm64nx_offline.h"
 #endif
 #include "pc/lua/smlua_hooks.h"
 #include "game/object_helpers.h"
@@ -30,7 +32,7 @@ static void djui_panel_pause_resume(UNUSED struct DjuiBase* caller) {
 
 void djui_panel_pause_quit_yes(UNUSED struct DjuiBase* caller) {
 #if defined(__SWITCH__)
-    djui_panel_shutdown();
+    sm64nx_offline_leave_game();
 #else
     network_reset_reconnect_and_rehost();
     network_shutdown(true, false, false, false);
@@ -50,6 +52,12 @@ void djui_panel_pause_disconnect_key_update(int scancode) {
 static void djui_panel_pause_quit(struct DjuiBase* caller) {
     if (gMarioStates[0].action == ACT_PUSHING_DOOR || gMarioStates[0].action == ACT_PULLING_DOOR) { return; }
 
+#if defined(__SWITCH__)
+    djui_panel_confirm_create(caller,
+                            DLANG(PAUSE, QUIT_TITLE),
+                            DLANG(PAUSE, QUIT_HOST),
+                            djui_panel_pause_quit_yes);
+#else
     if (gNetworkType == NT_SERVER) {
         djui_panel_confirm_create(caller,
                                 DLANG(PAUSE, QUIT_TITLE),
@@ -61,6 +69,7 @@ static void djui_panel_pause_quit(struct DjuiBase* caller) {
                                 DLANG(PAUSE, QUIT_CLIENT),
                                 djui_panel_pause_quit_yes);
     }
+#endif
 }
 
 void djui_panel_pause_create(struct DjuiBase* caller) {
@@ -128,7 +137,9 @@ void djui_panel_pause_create(struct DjuiBase* caller) {
 
         djui_button_create(body, DLANG(PAUSE, RESUME), DJUI_BUTTON_STYLE_NORMAL, djui_panel_pause_resume);
 
-#if !defined(__SWITCH__)
+#if defined(__SWITCH__)
+        djui_button_create(body, DLANG(PAUSE, STOP_HOSTING), DJUI_BUTTON_STYLE_BACK, djui_panel_pause_quit);
+#else
         if (gNetworkType == NT_SERVER) {
             djui_button_create(body, DLANG(PAUSE, STOP_HOSTING), DJUI_BUTTON_STYLE_BACK, djui_panel_pause_quit);
         } else {

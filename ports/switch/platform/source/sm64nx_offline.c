@@ -2,12 +2,16 @@
 
 #include "game/area.h"
 #include "game/hardcoded.h"
+#include "game/ingame_menu.h"
 #include "game/level_update.h"
 #include "game/save_file.h"
 #include "pc/configfile.h"
 #include "pc/djui/djui_panel.h"
+#include "pc/djui/djui_panel_main.h"
 #include "pc/lua/smlua.h"
+#include "pc/lua/smlua_hooks.h"
 #include "pc/mods/mods.h"
+#include "pc/network/sync_object.h"
 #include "pc/utils/misc.h"
 
 extern s16 gChangeLevelTransition;
@@ -70,4 +74,22 @@ void sm64nx_offline_start_game(void) {
     fake_lvl_init_from_save_file();
     gChangeLevelTransition = gLevelValues.entryLevel;
     play_transition(WARP_TRANSITION_FADE_INTO_STAR, 0x14, 0x00, 0x00, 0x00);
+}
+
+void sm64nx_offline_leave_game(void) {
+    smlua_call_event_hooks(HOOK_ON_EXIT);
+    djui_panel_shutdown();
+
+    sync_objects_clear();
+    mods_clear(&gActiveMods);
+    smlua_shutdown();
+    smlua_init();
+
+    sm64nx_offline_network_init();
+    gMenuMode = -1;
+    gChangeLevel = -1;
+    gChangeLevelTransition = -1;
+    gDjuiInMainMenu = true;
+    djui_panel_main_create(NULL);
+    update_menu_level();
 }
