@@ -4,6 +4,7 @@
 #include <math.h>
 #include <time.h>
 #include <unistd.h>
+#include <SDL2/SDL.h>
 
 #include "sm64.h"
 
@@ -100,8 +101,6 @@
 #include "sm64nx_platform.h"
 #include "gfx/gfx_opengl.h"
 #include "gfx/gfx_sdl.h"
-#else
-#include <SDL2/SDL.h>
 #endif
 
 extern Vp gViewportFullscreen;
@@ -285,10 +284,20 @@ static s32 get_num_frames_to_draw(f64 t, u32 frameLimit) {
 }
 
 static u32 get_display_refresh_rate(void) {
-#if defined(__SWITCH__)
-    return 60;
-#else
     static u32 refreshRate = 0;
+#if defined(__SWITCH__)
+    static f64 lastRefreshCheck = -1.0;
+    const f64 now = clock_elapsed_f64();
+    if (refreshRate == 0 || now - lastRefreshCheck >= 1.0) {
+        SDL_DisplayMode mode;
+        lastRefreshCheck = now;
+        if (SDL_GetCurrentDisplayMode(0, &mode) == 0 && mode.refresh_rate >= 30 && mode.refresh_rate <= 240) {
+            refreshRate = (u32)mode.refresh_rate;
+        } else if (refreshRate == 0) {
+            refreshRate = 60;
+        }
+    }
+#else
     if (!refreshRate) {
         SDL_DisplayMode mode;
         if (SDL_GetCurrentDisplayMode(0, &mode) == 0) {
@@ -297,8 +306,8 @@ static u32 get_display_refresh_rate(void) {
             refreshRate = 60;
         }
     }
-    return refreshRate;
 #endif
+    return refreshRate;
 }
 
 static u32 get_target_refresh_rate(void) {
@@ -534,8 +543,10 @@ void produce_one_frame(void) {
 
     CTX_EXTENT(CTX_RENDER, produce_interpolation_frames_and_delay);
 #if defined(__SWITCH__)
-    sm64nx_append_log_line("first frame: produce complete");
-    sSm64NxFirstFrameTraceStage = -1;
+    if (sSm64NxFirstFrameTraceStage >= 0) {
+        sm64nx_append_log_line("first frame: produce complete");
+        sSm64NxFirstFrameTraceStage = -1;
+    }
 #endif
 }
 

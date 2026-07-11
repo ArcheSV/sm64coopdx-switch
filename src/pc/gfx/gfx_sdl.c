@@ -32,7 +32,6 @@
 
 #if defined(__SWITCH__)
 #include "sm64nx_platform.h"
-extern int appletGetOperationMode(void);
 #endif
 
 #include "gfx_window_manager_api.h"
@@ -80,6 +79,7 @@ static bool sRefreshPresentationTiming = true;
 
 static inline void gfx_sdl_set_vsync(const bool enabled) {
 #if defined(__SWITCH__)
+    (void)enabled;
     // Mesa's swap blocking has uneven cadence on Switch. Presentation is paced
     // explicitly by pc_main, including when the user selects VSync.
     const int result = SDL_GL_SetSwapInterval(0);
@@ -139,6 +139,15 @@ static void gfx_sdl_reset_dimension_and_pos(void) {
 
     SDL_SetWindowSize(wnd, configWindow.w, configWindow.h);
     SDL_SetWindowPosition(wnd, xpos, ypos);
+#if defined(__SWITCH__)
+    int drawableW = 0;
+    int drawableH = 0;
+    char line[160];
+    SDL_GL_GetDrawableSize(wnd, &drawableW, &drawableH);
+    snprintf(line, sizeof(line), "graphics: resized window %dx%d, drawable %dx%d",
+             configWindow.w, configWindow.h, drawableW, drawableH);
+    sm64nx_append_log_line(line);
+#endif
     // in case vsync changed
     gfx_sdl_set_vsync(configWindow.vsync);
 }
@@ -152,6 +161,11 @@ static void gfx_sdl_init(const char *window_title) {
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
         sys_fatal("SDL video initialization failed: %s", SDL_GetError());
     }
+#if defined(__SWITCH__)
+    // Disabling it increases and stabilizes performance,
+    // I will leave it like this until I find another solution for the performance issues.
+    configWindow.msaa = 0;
+#endif
 #if !defined(__SWITCH__)
     SDL_StartTextInput();
 #endif
@@ -179,9 +193,6 @@ static void gfx_sdl_init(const char *window_title) {
     if (configSwitchPerformanceMode) {
         configWindow.w = 960;
         configWindow.h = 540;
-    } else if (appletGetOperationMode() == 1) {
-        configWindow.w = 1920;
-        configWindow.h = 1080;
     } else {
         configWindow.w = 1280;
         configWindow.h = 720;
@@ -201,6 +212,23 @@ static void gfx_sdl_init(const char *window_title) {
         | SDL_WINDOW_RESIZABLE
 #endif
     );
+#if defined(__SWITCH__)
+    if (wnd == NULL) {
+        char line[256];
+        snprintf(line, sizeof(line), "graphics: preferred GLES surface failed (%dx%d, MSAA %u): %s; retrying safe mode",
+                 configWindow.w, configWindow.h, configWindow.msaa, SDL_GetError());
+        sm64nx_append_log_line(line);
+
+        configWindow.msaa = 0;
+        configWindow.w = 1280;
+        configWindow.h = 720;
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
+        SDL_ClearError();
+        wnd = SDL_CreateWindow(window_title, 0, 0, configWindow.w, configWindow.h,
+                               SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
+    }
+#endif
     if (wnd == NULL) {
         sys_fatal("SDL window creation failed: %s", SDL_GetError());
     }
@@ -210,7 +238,12 @@ static void gfx_sdl_init(const char *window_title) {
     }
 
 #if defined(__SWITCH__)
-    sm64nx_append_log_line("graphics: Switch SDL/GLES context ready");
+    int drawableW = 0;
+    int drawableH = 0;
+    char line[160];
+    SDL_GL_GetDrawableSize(wnd, &drawableW, &drawableH);
+    snprintf(line, sizeof(line), "graphics: Switch SDL/GLES context ready, drawable %dx%d", drawableW, drawableH);
+    sm64nx_append_log_line(line);
 #endif
 
     gfx_sdl_set_vsync(configWindow.vsync);
@@ -412,6 +445,11 @@ static void gfx_sdl_swap_buffers_begin(void) {
 }
 
 static void gfx_sdl_swap_buffers_end(void) {
+#if defined(__SWITCH__)
+    // Do not report a frame before Mesa has actually completed its GPU work.
+    // This also prevents an overloaded scene from building an uneven queue.
+    glFinish();
+#endif
 }
 
 static double gfx_sdl_get_time(void) {
@@ -423,10 +461,14 @@ static void gfx_sdl_delay(u32 ms) {
 }
 
 static int gfx_sdl_get_max_msaa(void) {
+#if defined(__SWITCH__)
+    return 0;
+#else
     int maxSamples = 0;
     glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
     if (maxSamples > 16) { maxSamples = 16; }
     return maxSamples;
+#endif
 }
 
 static void gfx_sdl_set_window_title(const char* title) {
@@ -449,8 +491,17 @@ static bool gfx_sdl_has_focus(void) {
     return (SDL_GetWindowFlags(wnd) & SDL_WINDOW_INPUT_FOCUS);
 }
 
-static void gfx_sdl_start_text_input(void) { SDL_StartTextInput(); }
-static void gfx_sdl_stop_text_input(void) { SDL_StopTextInput(); }
+static void gfx_sdl_start_text_input(void) {
+#if !defined(__SWITCH__)
+    SDL_StartTextInput();
+#endif
+}
+
+static void gfx_sdl_stop_text_input(void) {
+#if !defined(__SWITCH__)
+    SDL_StopTextInput();
+#endif
+}
 
 static char* gfx_sdl_get_clipboard_text(void) {
     static char clipboard_buf[WAPI_CLIPBOARD_BUFSIZ];
