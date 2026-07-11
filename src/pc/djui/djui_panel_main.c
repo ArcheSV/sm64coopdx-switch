@@ -1,7 +1,7 @@
 #include "djui.h"
 #include "djui_panel.h"
 #include "djui_panel_host.h"
-#if !defined(__SWITCH__)
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_NETWORK)
 #include "djui_panel_join.h"
 #endif
 #include "djui_panel_options.h"
@@ -14,7 +14,7 @@ extern ALIGNED8 u8 texture_coopdx_logo[];
 
 bool gDjuiPanelMainCreated = false;
 
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_NETWORK)
 static void djui_panel_main_join_unavailable(UNUSED struct DjuiBase* caller) {
     djui_popup_create("Online multiplayer is not available on Switch yet.", 2);
 }
@@ -52,7 +52,7 @@ void djui_panel_main_create(struct DjuiBase* caller) {
             if (!configExCoopTheme) { djui_base_set_location(&button1->base, 0, -30); }
             djui_cursor_input_controlled_center(&button1->base);
 
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_NETWORK)
             struct DjuiButton* button2 = djui_button_create(body, DLANG(MAIN, JOIN), DJUI_BUTTON_STYLE_NORMAL, djui_panel_main_join_unavailable);
 #else
             struct DjuiButton* button2 = djui_button_create(body, DLANG(MAIN, JOIN), DJUI_BUTTON_STYLE_NORMAL, djui_panel_join_create);

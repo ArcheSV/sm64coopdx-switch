@@ -3,7 +3,7 @@
 #include "djui_panel_main.h"
 #include "djui_panel_language.h"
 #include "djui_panel_pause.h"
-#if !defined(__SWITCH__)
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_NETWORK)
 #include "djui_panel_join.h"
 #include "djui_panel_join_message.h"
 #endif
@@ -151,7 +151,7 @@ void djui_connect_menu_open(void) {
     djui_panel_shutdown();
     gDjuiInMainMenu = true;
     djui_panel_main_create(NULL);
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_NETWORK)
     djui_popup_create("Online multiplayer is not available on Switch yet.", 2);
 #else
     djui_panel_join_create(NULL);

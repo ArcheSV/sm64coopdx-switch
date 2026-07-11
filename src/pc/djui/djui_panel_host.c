@@ -5,7 +5,7 @@
 #include "djui_panel_host_mods.h"
 #include "djui_panel_host_settings.h"
 #include "djui_panel_host_save.h"
-#if !defined(__SWITCH__)
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_NETWORK)
 #include "djui_panel_host_message.h"
 #include "djui_panel_rules.h"
 #include "pc/network/network.h"
@@ -17,7 +17,7 @@
 #include "pc/configfile.h"
 #include "pc/update_checker.h"
 
-#if !defined(__SWITCH__)
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_NETWORK)
 static struct DjuiRect* sRectPort = NULL;
 static struct DjuiInputbox* sInputboxPort = NULL;
 #ifdef COOPNET
@@ -69,7 +69,7 @@ static void djui_panel_host_password_text_change(UNUSED struct DjuiBase* caller)
 #endif
 #endif
 
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_NETWORK)
 static void djui_panel_host_do_host(UNUSED struct DjuiBase* caller) {
     // Networking is intentionally unavailable on Switch for now. Keep the
     // selected local save/settings and enter the existing offline game path.
@@ -105,7 +105,7 @@ static void djui_panel_host_do_host(struct DjuiBase* caller) {
 
 void djui_panel_host_create(struct DjuiBase* caller) {
     struct DjuiBase* defaultBase = NULL;
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_NETWORK)
     if (configHostSaveSlot < 1 || configHostSaveSlot > NUM_SAVE_FILES) {
         configHostSaveSlot = 1;
     }
@@ -117,7 +117,7 @@ void djui_panel_host_create(struct DjuiBase* caller) {
 #endif
     struct DjuiBase* body = djui_three_panel_get_body(panel);
     {
-#if !defined(__SWITCH__)
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_NETWORK)
         #ifdef COOPNET
         char* nChoices[] = { DLANG(HOST, DIRECT_CONNECTION), DLANG(HOST, COOPNET) };
         struct DjuiSelectionbox* selectionbox1 = djui_selectionbox_create(body, DLANG(HOST, NETWORK_SYSTEM), nChoices, 2, &configNetworkSystem, djui_panel_host_network_system_change);
@@ -210,7 +210,7 @@ void djui_panel_host_create(struct DjuiBase* caller) {
 
         struct DjuiRect* rect3 = djui_rect_container_create(body, 64);
         {
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_NETWORK)
             struct DjuiButton* button1 = djui_button_create(&rect3->base, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
 #else
             struct DjuiButton* button1 = djui_button_create(&rect3->base, (gNetworkType == NT_SERVER) ? DLANG(MENU, CANCEL) : DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
@@ -218,7 +218,7 @@ void djui_panel_host_create(struct DjuiBase* caller) {
             djui_base_set_size(&button1->base, 0.485f, 64);
             djui_base_set_alignment(&button1->base, DJUI_HALIGN_LEFT, DJUI_VALIGN_TOP);
 
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_NETWORK)
             struct DjuiButton* button2 = djui_button_create(&rect3->base, DLANG(HOST, HOST), DJUI_BUTTON_STYLE_NORMAL, djui_panel_host_do_host);
 #else
             struct DjuiButton* button2 = djui_button_create(&rect3->base, (gNetworkType == NT_SERVER) ? DLANG(HOST, APPLY) : DLANG(HOST, HOST), DJUI_BUTTON_STYLE_NORMAL, djui_panel_host_do_host);
@@ -226,7 +226,7 @@ void djui_panel_host_create(struct DjuiBase* caller) {
             djui_base_set_size(&button2->base, 0.485f, 64);
             djui_base_set_alignment(&button2->base, DJUI_HALIGN_RIGHT, DJUI_VALIGN_TOP);
 
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_NETWORK)
             defaultBase = &button2->base;
 #else
             defaultBase = (gNetworkType == NT_SERVER)

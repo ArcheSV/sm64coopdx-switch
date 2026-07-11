@@ -10,12 +10,15 @@
 #else
 #include "djui_panel_options.h"
 #include "djui_panel_host_settings.h"
+#if defined(SM64NX_ENABLE_NETWORK)
+#include "djui_panel_host.h"
+#endif
 #endif
 #include "djui_panel_menu.h"
 #include "djui_panel_confirm.h"
 #include "djui_panel_mod_menu.h"
 #include "pc/pc_main.h"
-#if !defined(__SWITCH__)
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_NETWORK)
 #include "pc/network/network.h"
 #else
 #include "sm64nx_offline.h"
@@ -31,7 +34,7 @@ static void djui_panel_pause_resume(UNUSED struct DjuiBase* caller) {
 }
 
 void djui_panel_pause_quit_yes(UNUSED struct DjuiBase* caller) {
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_NETWORK)
     sm64nx_offline_leave_game();
 #else
     network_reset_reconnect_and_rehost();
@@ -52,7 +55,7 @@ void djui_panel_pause_disconnect_key_update(int scancode) {
 static void djui_panel_pause_quit(struct DjuiBase* caller) {
     if (gMarioStates[0].action == ACT_PUSHING_DOOR || gMarioStates[0].action == ACT_PULLING_DOOR) { return; }
 
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_NETWORK)
     djui_panel_confirm_create(caller,
                             DLANG(PAUSE, QUIT_TITLE),
                             DLANG(PAUSE, QUIT_HOST),
@@ -99,6 +102,12 @@ void djui_panel_pause_create(struct DjuiBase* caller) {
         } else {
             djui_button_create(body, DLANG(PAUSE, SERVER_SETTINGS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_client_server_settings_create);
         }
+#elif defined(SM64NX_ENABLE_NETWORK)
+        if (gNetworkType == NT_SERVER) {
+            djui_button_create(body, DLANG(PAUSE, SERVER_SETTINGS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_host_create);
+        } else {
+            djui_button_create(body, DLANG(PAUSE, SERVER_SETTINGS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_host_settings_create);
+        }
 #else
         djui_button_create(body, DLANG(PAUSE, SERVER_SETTINGS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_host_settings_create);
 #endif
@@ -137,7 +146,7 @@ void djui_panel_pause_create(struct DjuiBase* caller) {
 
         djui_button_create(body, DLANG(PAUSE, RESUME), DJUI_BUTTON_STYLE_NORMAL, djui_panel_pause_resume);
 
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_NETWORK)
         djui_button_create(body, DLANG(PAUSE, STOP_HOSTING), DJUI_BUTTON_STYLE_BACK, djui_panel_pause_quit);
 #else
         if (gNetworkType == NT_SERVER) {
