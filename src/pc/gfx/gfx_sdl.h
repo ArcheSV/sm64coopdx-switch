@@ -5,6 +5,10 @@
 
 extern struct GfxWindowManagerAPI gfx_sdl;
 
+#if defined(__SWITCH__)
+bool gfx_sdl_vsync_active(void);
+#endif
+
 bool gfx_sdl_check_opengl_compatibility(void);
 
 #endif

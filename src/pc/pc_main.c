@@ -369,7 +369,17 @@ void produce_interpolation_frames_and_delay(void) {
 
     u32 displayRefreshRate = get_display_refresh_rate();
     bool shouldDelay = configFramerateMode != RRM_UNLIMITED;
-    if (configWindow.vsync && displayRefreshRate <= refreshRate) {
+    bool vsyncActive = configWindow.vsync;
+#if defined(__SWITCH__)
+    // The Switch display presents at a fixed refresh rate. Uncapped rendering
+    // only fills the queue irregularly, so pace it at that physical limit too.
+    shouldDelay = true;
+    if (configFramerateMode == RRM_UNLIMITED || refreshRate > displayRefreshRate) {
+        refreshRate = displayRefreshRate;
+    }
+    vsyncActive = false;
+#endif
+    if (vsyncActive && displayRefreshRate <= refreshRate) {
         shouldDelay = false;
         refreshRate = displayRefreshRate;
     }

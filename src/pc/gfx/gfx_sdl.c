@@ -71,11 +71,38 @@ static void (*kb_text_editing)(char*, int) = NULL;
 
 static void (*m_scroll)(float, float) = NULL;
 
+#if defined(__SWITCH__)
+static bool sVsyncActive = false;
+static bool sRefreshPresentationTiming = true;
+#endif
+
 #define IS_FULLSCREEN() ((SDL_GetWindowFlags(wnd) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0)
 
 static inline void gfx_sdl_set_vsync(const bool enabled) {
-    SDL_GL_SetSwapInterval(enabled);
+#if defined(__SWITCH__)
+    // Mesa's swap blocking has uneven cadence on Switch. Presentation is paced
+    // explicitly by pc_main, including when the user selects VSync.
+    const int result = SDL_GL_SetSwapInterval(0);
+#else
+    const int result = SDL_GL_SetSwapInterval(enabled ? 1 : 0);
+#endif
+#if defined(__SWITCH__)
+    sVsyncActive = false;
+    if (result != 0) {
+        char line[256];
+        snprintf(line, sizeof(line), "graphics: SDL_GL_SetSwapInterval(0) failed: %s", SDL_GetError());
+        sm64nx_append_log_line(line);
+    }
+#else
+    (void)result;
+#endif
 }
+
+#if defined(__SWITCH__)
+bool gfx_sdl_vsync_active(void) {
+    return sVsyncActive;
+}
+#endif
 
 static void gfx_sdl_set_fullscreen(void) {
     if (configWindow.reset)
@@ -338,6 +365,11 @@ static void gfx_sdl_handle_events(void) {
             case SDL_QUIT:
                 game_exit();
                 break;
+#if defined(__SWITCH__)
+            case SDL_APP_DIDENTERFOREGROUND:
+                sRefreshPresentationTiming = true;
+                break;
+#endif
         }
     }
 
@@ -368,6 +400,15 @@ static bool gfx_sdl_start_frame(void) {
 
 static void gfx_sdl_swap_buffers_begin(void) {
     SDL_GL_SwapWindow(wnd);
+#if defined(__SWITCH__)
+    // The Switch video driver may only finalize presentation state after the
+    // first swap or after returning from a system applet. Reapply the interval
+    // once at that boundary instead of requiring a resolution-mode toggle.
+    if (sRefreshPresentationTiming) {
+        gfx_sdl_set_vsync(configWindow.vsync);
+        sRefreshPresentationTiming = false;
+    }
+#endif
 }
 
 static void gfx_sdl_swap_buffers_end(void) {
