@@ -67,6 +67,7 @@ void sm64nx_offline_start_game(void) {
         configHostSaveSlot = 1;
     }
     gCurrSaveFileNum = (s16) configHostSaveSlot;
+    gNetworkType = NT_SERVER;
 
     update_all_mario_stars();
     sm64nx_offline_apply_settings();
@@ -86,6 +87,7 @@ void sm64nx_offline_leave_game(void) {
     smlua_init();
 
     sm64nx_offline_network_init();
+    gNetworkType = NT_NONE;
     gMenuMode = -1;
     gChangeLevel = -1;
     gChangeLevelTransition = -1;
