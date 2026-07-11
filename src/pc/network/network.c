@@ -39,6 +39,10 @@
 #include "engine/lighting_engine.h"
 #include "audio/load.h"
 
+#if defined(__SWITCH__)
+#include "sm64nx_platform.h"
+#endif
+
 #ifdef DISCORD_SDK
 #include "pc/discord/discord.h"
 #endif
@@ -122,7 +126,9 @@ bool network_init(enum NetworkType inNetworkType, bool reconnecting) {
     }
 
     network_forget_all_reliable();
+#if !defined(__SWITCH__)
     crash_handler_init();
+#endif
 
     // set server settings
     gServerSettings.playerInteractions = configPlayerInteraction;
@@ -149,6 +155,11 @@ bool network_init(enum NetworkType inNetworkType, bool reconnecting) {
     int rc = gNetworkSystem->initialize(inNetworkType, reconnecting);
     if (!rc && inNetworkType != NT_NONE) {
         LOG_ERROR("failed to initialize network system");
+#if defined(__SWITCH__)
+        sm64nx_append_log_line(inNetworkType == NT_SERVER
+                                    ? "network: direct host initialization failed"
+                                    : "network: direct client initialization failed");
+#endif
         djui_popup_create(DLANG(NOTIF, DISCONNECT_CLOSED), 2);
         return false;
     }

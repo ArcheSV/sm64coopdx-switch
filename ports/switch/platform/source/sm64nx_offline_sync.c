@@ -9,6 +9,8 @@
 #include "object_fields.h"
 #include "pc/network/sync_object.h"
 
+#if !defined(SM64NX_ENABLE_NETWORK)
+
 typedef struct Sm64NxSyncEntry {
     struct SyncObject sync;
     struct Sm64NxSyncEntry* next;
@@ -199,3 +201,5 @@ float player_distance(struct MarioState* mario_state, struct Object* object) {
 bool sync_object_should_own(u32 sync_id) {
     return sync_object_get(sync_id) != NULL;
 }
+
+#endif

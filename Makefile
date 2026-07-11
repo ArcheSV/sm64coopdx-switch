@@ -507,6 +507,7 @@ ifeq ($(TARGET_SWITCH),1)
   SRC_DIRS := src src/engine src/game src/audio src/menu src/buffers actors levels bin data assets asm lib sound
   SRC_DIRS += src/pc src/pc/gfx src/pc/audio src/pc/controller src/pc/fs src/pc/fs/packtypes src/pc/utils src/pc/utils/miniz
   SRC_DIRS += src/pc/lua src/pc/lua/utils src/pc/mods src/pc/djui
+  SRC_DIRS += src/pc/network src/pc/network/packets src/pc/network/socket
   SRC_DIRS += ports/switch/platform/source
 endif
 
@@ -538,7 +539,6 @@ ifeq ($(TARGET_SWITCH),1)
     src/pc/update_checker.c \
     src/pc/crash_handler.c \
     src/pc/nametags.c \
-    src/pc/chat_commands.c \
     src/pc/audio/audio_sdl.c \
     src/pc/controller/controller_bind_mapping.c \
     src/pc/controller/controller_sdl.c \
@@ -549,15 +549,11 @@ ifeq ($(TARGET_SWITCH),1)
     src/pc/djui/djui_lobby_entry.c \
     src/pc/djui/djui_panel_client_server_settings.c \
     src/pc/djui/djui_panel_dynos.c \
-    src/pc/djui/djui_panel_host_message.c \
-    src/pc/djui/djui_panel_join.c \
-    src/pc/djui/djui_panel_join_direct.c \
+    ports/switch/platform/source/sm64nx_vanilla_compat.c \
     src/pc/djui/djui_panel_join_lobbies.c \
-    src/pc/djui/djui_panel_join_message.c \
     src/pc/djui/djui_panel_join_private.c \
     src/pc/djui/djui_panel_rules.c, \
     $(C_FILES))
-  C_FILES += src/pc/network/version.c
   # Keep DynOS packs disabled for now, but use its standalone C++ map backend
   # for interpolation and Lua/DJUI lookup tables.
   CPP_FILES := \
@@ -1062,7 +1058,7 @@ ifeq ($(TARGET_SWITCH),1)
   OBJCOPY := $(CROSS)objcopy
   OBJDUMP := $(CROSS)objdump
   SWITCH_LUA_CFLAGS := -I"$(SWITCH_LUA_ROOT)/src"
-  TARGET_CFLAGS := -D_LANGUAGE_C -D__SWITCH__ -DUSE_GLES=1 -DSM64NX_ENABLE_LUA=1 -DSM64NX_ENABLE_MODS=1 -DSM64NX_ENABLE_HMAP=1 -DSM64NX_ENABLE_DJUI=1 -DSM64NX_ENABLE_DJUI_HUD=1 $(EXTRA_CFLAGS)
+  TARGET_CFLAGS := -D_LANGUAGE_C -D__SWITCH__ -DUSE_GLES=1 -DSM64NX_ENABLE_LUA=1 -DSM64NX_ENABLE_NETWORK=1 -DSM64NX_ENABLE_MODS=1 -DSM64NX_ENABLE_HMAP=1 -DSM64NX_ENABLE_DJUI=1 -DSM64NX_ENABLE_DJUI_HUD=1 $(EXTRA_CFLAGS)
   CC_CHECK_CFLAGS := -fsyntax-only -std=gnu11 -Wall -Wextra $(SWITCH_LUA_CFLAGS) $(DEF_INC_CFLAGS) $(TARGET_CFLAGS)
   CFLAGS := $(OPT_FLAGS) -std=gnu11 -ffunction-sections -fdata-sections -fPIE -fno-strict-aliasing -fwrapv $(SWITCH_LUA_CFLAGS) $(DEF_INC_CFLAGS) $(TARGET_CFLAGS)
   CXXFLAGS := $(OPT_FLAGS) -std=gnu++17 -ffunction-sections -fdata-sections -fPIE -fno-strict-aliasing -fwrapv $(SWITCH_LUA_CFLAGS) $(DEF_INC_CFLAGS) $(TARGET_CFLAGS) -fno-rtti

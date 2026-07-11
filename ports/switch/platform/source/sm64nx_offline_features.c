@@ -57,7 +57,9 @@ unsigned long long camera_config_is_y_inverted() { return 0; }
 #endif
 SM64NX_STUB(controller_mouse_read_window)
 
+#if !defined(SM64NX_ENABLE_NETWORK)
 SM64NX_STUB(ban_list_add)
+#endif
 SM64NX_STUB(dynos_gfx_init)
 
 #if !defined(SM64NX_ENABLE_DJUI)
@@ -254,14 +256,19 @@ SM64NX_STUB(hmap_put)
 #endif
 
 SM64NX_STUB(lock_mutex)
+#if !defined(SM64NX_ENABLE_NETWORK)
 SM64NX_STUB(lag_compensation_get_local_state)
+#endif
 #if !defined(SM64NX_ENABLE_LUA)
 SM64NX_STUB(lua_rawgeti)
 SM64NX_STUB(lua_pushinteger)
 #endif
+#if !defined(SM64NX_ENABLE_NETWORK)
 SM64NX_STUB(moderator_list_add)
+#endif
 SM64NX_STUB(nametags_render)
 SM64NX_STUB(nametags_reset)
+#if !defined(SM64NX_ENABLE_NETWORK)
 SM64NX_STUB(network_allow_mod_dev_mode)
 SM64NX_STUB(network_mod_dev_mode_reload)
 SM64NX_STUB(network_send_collect_coin)
@@ -276,6 +283,7 @@ SM64NX_STUB(network_send_save_set_flag)
 SM64NX_STUB(network_send_spawn_objects)
 SM64NX_STUB(network_send_spawn_star)
 SM64NX_STUB(network_send_spawn_star_nle)
+#endif
 
 #if !defined(SM64NX_ENABLE_LUA)
 SM64NX_STUB(smlua_audio_utils_override)
@@ -383,6 +391,7 @@ SM64NX_STORAGE(gLocalMods, 4096);
 void *gLuaLoadingMod = 0;
 void *gLuaState = 0;
 #endif
+#if !defined(SM64NX_ENABLE_NETWORK)
 static unsigned char sModerator[64];
 void *gModerator = sModerator;
 void *gModeratorAddresses = 0;
@@ -390,6 +399,7 @@ unsigned short gModeratorCount;
 unsigned int gBanCount;
 void *gBanAddresses = 0;
 void *gBanPerm = 0;
+#endif
 SM64NX_STORAGE(gPcDebug, 4096);
 #if !defined(SM64NX_ENABLE_LUA)
 SM64NX_STORAGE(gReplacedCourseActNameTable, 16384);

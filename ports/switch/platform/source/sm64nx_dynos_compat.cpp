@@ -201,6 +201,18 @@ static u8 sm64nx_expand_5(u8 value) {
 
 extern "C" {
 
+char gLastRemoteBhv[256] = {};
+
+void dynos_generate_mod_pack(char *modPath) {
+    (void) modPath;
+}
+
+void dynos_behavior_hook_all_custom_behaviors(void) {
+}
+
+void dynos_mod_shutdown(void) {
+}
+
 void dynos_actor_register_modified_graph_node(struct GraphNode *node) {
     (void) node;
 }

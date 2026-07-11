@@ -3,9 +3,24 @@
 #include "pc/configfile.h"
 #include "pc/debuglog.h"
 #include "pc/djui/djui.h"
+#if defined(__SWITCH__)
+#include "sm64nx_platform.h"
+#endif
+
+// Desktop keeps the original IPv6 dual-stack transport. Switch uses the
+// IPv4 UDP configuration exercised by libnx's networking examples.
+#if defined(__SWITCH__)
+typedef struct sockaddr_in SocketAddress;
+#define SOCKET_ADDRESS_FAMILY AF_INET
+#define SOCKET_ADDRESS_STRING_LENGTH INET_ADDRSTRLEN
+#else
+typedef struct sockaddr_in6 SocketAddress;
+#define SOCKET_ADDRESS_FAMILY AF_INET6
+#define SOCKET_ADDRESS_STRING_LENGTH INET6_ADDRSTRLEN
+#endif
 
 static SOCKET sCurSocket = INVALID_SOCKET;
-static struct sockaddr_in6 sAddr[MAX_PLAYERS] = { 0 };
+static SocketAddress sAddr[MAX_PLAYERS] = { 0 };
 struct addrinfo hints;
 struct addrinfo *result, *i;
 
@@ -14,13 +29,16 @@ char gGetHostName[MAX_CONFIG_STRING] = "";
 // Resolves a hostname to an IP address. Current limitation: It still only gets the first address it sees and returns.
 // getaddrinfo() is smart enough to prioritize IPv4 if the user is not in an IPv6 enabled network, so this shouldn't be a problem for now.
 // TODO: Store all found addresses somewhere and make the game try to connect to each of them if one fails.
-void resolve_domain(struct sockaddr_in6 *addr) {
+static bool resolve_domain(SocketAddress *addr) {
     // non zero value if getaddrinfo throws an error.
     int error;
 
     // set hints
     memset(&hints, 0, sizeof(hints));
     hints.ai_socktype = SOCK_DGRAM;
+#if defined(__SWITCH__)
+    hints.ai_family = AF_INET;
+#endif
 
     // sanity check: remove square brackets from configJoinIp. getaddrinfo doesn't like those, at least on Linux.
     if (configJoinIp[0] == '[') {
@@ -35,13 +53,23 @@ void resolve_domain(struct sockaddr_in6 *addr) {
         }
     }
 
-    // Get host addresses
+    // Get host addresses.
     error = getaddrinfo(configJoinIp, NULL, &hints, &result);
 
     // If it was successful:
     if (error == 0) {
         // Iterate through results
         for (i = result; i != NULL; i = i->ai_next) {
+#if defined(__SWITCH__)
+            if (i->ai_addr->sa_family == AF_INET) {
+                struct sockaddr_in *p = (struct sockaddr_in *)i->ai_addr;
+                char str[INET_ADDRSTRLEN];
+                addr->sin_addr = p->sin_addr;
+                snprintf(configJoinIp, MAX_CONFIG_STRING, "%s", inet_ntop(AF_INET, &p->sin_addr, str, sizeof(str)));
+                freeaddrinfo(result);
+                return true;
+            }
+#else
             // buffer for IPv6 address
             char str[INET6_ADDRSTRLEN];
             // IPv6 address:
@@ -53,7 +81,7 @@ void resolve_domain(struct sockaddr_in6 *addr) {
                 snprintf(configJoinIp, MAX_CONFIG_STRING, "%s", inet_ntop(AF_INET6, &p->sin6_addr, str, sizeof(str)));
                 // Free results from memory and return
                 freeaddrinfo(result);
-                return;
+                return true;
 
             } else if (i->ai_addr->sa_family == AF_INET) { // IPv4 address. Convert it to an IPv6-mapped IPv4 address so it's compatible with the IPv6 socket.
                 struct sockaddr_in *p = (struct sockaddr_in *)i->ai_addr;
@@ -72,21 +100,34 @@ void resolve_domain(struct sockaddr_in6 *addr) {
                 snprintf(configJoinIp, MAX_CONFIG_STRING, "%s", inet_ntop(AF_INET6, &ipv6_mapped_addr, str, sizeof(str)));
                 // Free results from memory and return
                 freeaddrinfo(result);
-                return;
+                return true;
             }
+#endif
         }
+        freeaddrinfo(result);
     } else {
         LOG_ERROR("getaddrinfo() failed with error code %i: %s", error, gai_strerror(error));
     }
+
+#if defined(__SWITCH__)
+    sm64nx_append_log_line("network: IPv4 address resolution failed");
+#endif
+    return false;
 }
 
 static int socket_bind(SOCKET socket, unsigned int port) {
-    struct sockaddr_in6 rxAddr;
+    SocketAddress rxAddr;
     // Clean struct to prevent rare cases of binding errors due to garbage data in that memory location. This just happened to me randomly on Windows and left me very confused.
-    memset(&rxAddr, 0, sizeof(struct sockaddr_in6));
+    memset(&rxAddr, 0, sizeof(SocketAddress));
+#if defined(__SWITCH__)
+    rxAddr.sin_family = AF_INET;
+    rxAddr.sin_port = htons(port);
+    rxAddr.sin_addr.s_addr = htonl(INADDR_ANY);
+#else
     rxAddr.sin6_family = AF_INET6;
     rxAddr.sin6_port = htons(port);
     rxAddr.sin6_addr = in6addr_any;
+#endif
 
     int rc = bind(socket, (SOCKADDR *)&rxAddr, sizeof(rxAddr));
 
@@ -97,8 +138,8 @@ static int socket_bind(SOCKET socket, unsigned int port) {
     return rc;
 }
 
-static int socket_send(SOCKET socket, struct sockaddr_in6* addr, u8* buffer, u16 bufferLength) {
-    int addrSize = sizeof(struct sockaddr_in6);
+static int socket_send(SOCKET socket, SocketAddress* addr, u8* buffer, u16 bufferLength) {
+    int addrSize = sizeof(SocketAddress);
     int rc = sendto(socket, (char*)buffer, bufferLength, 0, (struct sockaddr*)addr, addrSize);
     if (rc != SOCKET_ERROR) { return NO_ERROR; }
 
@@ -109,14 +150,24 @@ static int socket_send(SOCKET socket, struct sockaddr_in6* addr, u8* buffer, u16
     return rc;
 }
 
-static int socket_receive(SOCKET socket, struct sockaddr_in6* rxAddr, u8* buffer, u16 bufferLength, u16* receiveLength, u8* localIndex) {
+static bool socket_address_equal(const SocketAddress* addr1, const SocketAddress* addr2) {
+#if defined(__SWITCH__)
+    return addr1->sin_family == addr2->sin_family
+        && addr1->sin_port == addr2->sin_port
+        && addr1->sin_addr.s_addr == addr2->sin_addr.s_addr;
+#else
+    return !memcmp(addr1, addr2, sizeof(SocketAddress));
+#endif
+}
+
+static int socket_receive(SOCKET socket, SocketAddress* rxAddr, u8* buffer, u16 bufferLength, u16* receiveLength, u8* localIndex) {
     *receiveLength = 0;
 
-    RX_ADDR_SIZE_TYPE rxAddrSize = sizeof(struct sockaddr_in6);
+    RX_ADDR_SIZE_TYPE rxAddrSize = sizeof(SocketAddress);
     int rc = recvfrom(socket, (char*)buffer, bufferLength, 0, (struct sockaddr*)rxAddr, &rxAddrSize);
 
     for (int i = 1; i < MAX_PLAYERS; i++) {
-        if (memcmp(rxAddr, &sAddr[i], sizeof(struct sockaddr_in6)) == 0) {
+        if (socket_address_equal(rxAddr, &sAddr[i])) {
             *localIndex = i;
             break;
         }
@@ -135,6 +186,8 @@ static int socket_receive(SOCKET socket, struct sockaddr_in6* rxAddr, u8* buffer
 }
 
 static bool ns_socket_initialize(enum NetworkType networkType, UNUSED bool reconnecting) {
+    if (networkType == NT_NONE) return true;
+
     // sanity check port
     unsigned int port = (networkType == NT_CLIENT) ? configJoinPort : configHostPort;
     if (port == 0) { port = DEFAULT_PORT; }
@@ -159,20 +212,50 @@ static bool ns_socket_initialize(enum NetworkType networkType, UNUSED bool recon
         int rc = socket_bind(sCurSocket, port);
         if (rc != NO_ERROR) {
             LOG_ERROR("bind returned an error.");
+#if defined(__SWITCH__)
+            char line[128];
+            snprintf(line, sizeof(line), "network: UDP bind port %u failed (errno %d)", port, SOCKET_LAST_ERROR);
+            sm64nx_append_log_line(line);
+#endif
+            socket_shutdown(sCurSocket);
+            sCurSocket = INVALID_SOCKET;
             return false;
         }
         LOG_INFO("bound to port %u", port);
+#if defined(__SWITCH__)
+        char line[96];
+        snprintf(line, sizeof(line), "network: direct host bound UDP port %u", port);
+        sm64nx_append_log_line(line);
+#endif
     } else if (networkType == NT_CLIENT) {
-        struct sockaddr_in6 addr;
+        SocketAddress addr;
         // set and clean struct to prevent garbage data
-        memset(&addr, 0, sizeof(struct sockaddr_in6));
+        memset(&addr, 0, sizeof(SocketAddress));
         // save the port to send to
+#if defined(__SWITCH__)
+        sAddr[0].sin_family = AF_INET;
+        sAddr[0].sin_port = htons(port);
+#else
         sAddr[0].sin6_family = AF_INET6;
         sAddr[0].sin6_port = htons(port);
+#endif
         // resolve and get address list to connect
-        resolve_domain(&addr);
+        if (!resolve_domain(&addr)) {
+            socket_shutdown(sCurSocket);
+            sCurSocket = INVALID_SOCKET;
+            return false;
+        }
+#if defined(__SWITCH__)
+        sAddr[0].sin_addr = addr.sin_addr;
+#else
         sAddr[0].sin6_addr = addr.sin6_addr;
+#endif
         LOG_INFO("connecting to %s, port %u", configJoinIp, port);
+#if defined(__SWITCH__)
+        char line[320];
+        snprintf(line, sizeof(line), "network: direct client joining %.255s UDP port %u", configJoinIp, port);
+        sm64nx_append_log_line(line);
+#endif
         // copy hostname to be saved to config file
         snprintf(configJoinIp, MAX_CONFIG_STRING, "%s", gGetHostName);
 
@@ -200,8 +283,12 @@ static s64 ns_socket_get_id(UNUSED u8 localId) {
 
 static char* ns_socket_get_id_str(u8 localId) {
     if (localId == UNKNOWN_LOCAL_INDEX) { localId = 0; }
-    static char id_str[INET6_ADDRSTRLEN] = { 0 };
+    static char id_str[SOCKET_ADDRESS_STRING_LENGTH] = { 0 };
+#if defined(__SWITCH__)
+    inet_ntop(AF_INET, &sAddr[localId].sin_addr, id_str, sizeof(id_str));
+#else
     inet_ntop(AF_INET6, &sAddr[localId].sin6_addr, id_str, sizeof(id_str));
+#endif
     return id_str;
 }
 
@@ -215,18 +302,18 @@ static void ns_socket_save_id(u8 localId, UNUSED s64 networkId) {
 static void ns_socket_clear_id(u8 localId) {
     if (localId == 0) { return; }
     SOFT_ASSERT(localId < MAX_PLAYERS);
-    memset(&sAddr[localId], 0, sizeof(struct sockaddr_in6));
+    memset(&sAddr[localId], 0, sizeof(SocketAddress));
     LOG_INFO("cleared addr for id %d", localId);
 }
 
 static void* ns_socket_dup_addr(u8 localIndex) {
-    void* address = malloc(sizeof(struct sockaddr_in6));
-    memcpy(address, &sAddr[localIndex], sizeof(struct sockaddr_in6));
+    void* address = malloc(sizeof(SocketAddress));
+    memcpy(address, &sAddr[localIndex], sizeof(SocketAddress));
     return address;
 }
 
 static bool ns_socket_match_addr(void* addr1, void* addr2) {
-    return !memcmp(addr1, addr2, sizeof(struct sockaddr_in6));
+    return socket_address_equal((const SocketAddress*)addr1, (const SocketAddress*)addr2);
 }
 
 static void ns_socket_update(void) {
@@ -249,8 +336,8 @@ static int ns_socket_send(u8 localIndex, void* address, u8* data, u16 dataLength
         if (gNetworkType == NT_CLIENT && gNetworkPlayers[localIndex].type != NPT_SERVER) { return SOCKET_ERROR; }
     }
 
-    struct sockaddr_in6* userAddr = &sAddr[localIndex];
-    if (localIndex == 0 && address != NULL) { userAddr = (struct sockaddr_in6*)address; }
+    SocketAddress* userAddr = &sAddr[localIndex];
+    if (localIndex == 0 && address != NULL) { userAddr = (SocketAddress*)address; }
 
     int rc = socket_send(sCurSocket, userAddr, data, dataLength);
     if (rc) {
@@ -271,7 +358,7 @@ static void ns_socket_shutdown(UNUSED bool reconnecting) {
     socket_shutdown(sCurSocket);
     sCurSocket = INVALID_SOCKET;
     for (u16 i = 0; i < MAX_PLAYERS; i++) {
-        memset(&sAddr[i], 0, sizeof(struct sockaddr_in6));
+        memset(&sAddr[i], 0, sizeof(SocketAddress));
     }
     LOG_INFO("shutdown");
 }

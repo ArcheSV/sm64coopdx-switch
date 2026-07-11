@@ -516,7 +516,9 @@ void *audio_thread(UNUSED void *arg) {
 void produce_one_frame(void) {
 #if defined(__SWITCH__)
     sm64nx_trace_first_frame_stage(1, "first frame: game update begin");
+#if !defined(SM64NX_ENABLE_NETWORK)
     sm64nx_offline_update();
+#endif
 #endif
 #if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     CTX_EXTENT(CTX_NETWORK, network_update);
@@ -647,7 +649,7 @@ void* main_game_init(UNUSED void* dummy) {
     sync_objects_init_system();
 #endif
 
-#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
+#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK) && !defined(__SWITCH__)
     if (gCLIOpts.network != NT_SERVER && !gCLIOpts.skipUpdateCheck) {
         check_for_updates();
     }
@@ -657,8 +659,12 @@ void* main_game_init(UNUSED void* dummy) {
     rom_assets_load();
 #if defined(__SWITCH__)
     sm64nx_append_log_line("game init: ROM assets loaded");
+#if !defined(SM64NX_ENABLE_NETWORK)
     sm64nx_offline_network_init();
     sm64nx_append_log_line("lua: offline player ready");
+#else
+    sm64nx_append_log_line("network: direct socket backend enabled");
+#endif
 #endif
 #if defined(__SWITCH__) && defined(SM64NX_ENABLE_DJUI_HUD) && !defined(SM64NX_ENABLE_DJUI)
     djui_unicode_init();
@@ -693,7 +699,9 @@ void* main_game_init(UNUSED void* dummy) {
 #endif
 #if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     network_player_init();
+#if !defined(__SWITCH__)
     mumble_init();
+#endif
 #endif
 
     gGameInited = true;
@@ -824,7 +832,7 @@ int main(int argc, char *argv[]) {
     djui_console_message_dequeue();
 #endif
 
-#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
+#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK) && !defined(__SWITCH__)
     show_update_popup();
 
     if (can_update_game()) {
@@ -869,7 +877,7 @@ int main(int argc, char *argv[]) {
 #ifdef DISCORD_SDK
         discord_update();
 #endif
-#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
+#if defined(SM64NX_PC_MAIN_ENABLE_NETWORK) && !defined(__SWITCH__)
         mumble_update();
 #endif
 #ifdef DEBUG

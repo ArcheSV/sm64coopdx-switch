@@ -1,5 +1,9 @@
 #include <stdio.h>
+#if defined(__SWITCH__)
+#include "pc/utils/miniz/miniz.h"
+#else
 #include <zlib.h>
+#endif
 #include "../network.h"
 #include "pc/network/ban_list.h"
 #include "pc/debuglog.h"

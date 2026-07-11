@@ -16,6 +16,7 @@
 
 extern s16 gChangeLevelTransition;
 
+#if !defined(SM64NX_ENABLE_NETWORK)
 struct ServerSettings gServerSettings = {
     .playerInteractions = PLAYER_INTERACTIONS_SOLID,
     .bouncyLevelBounds = BOUNCY_LEVEL_BOUNDS_OFF,
@@ -36,6 +37,7 @@ struct NametagsSettings gNametagsSettings = {
     .showHealth = false,
     .showSelfTag = false,
 };
+#endif
 
 // The Switch target has no desktop update service, so the real DJUI main
 // panel should always display its version label instead of an update prompt.
@@ -55,6 +57,11 @@ void sm64nx_offline_apply_settings(void) {
 }
 
 void sm64nx_offline_start_game(void) {
+#if defined(SM64NX_ENABLE_NETWORK)
+    extern void djui_panel_do_host(bool reconnecting, bool playSound);
+    network_reset_reconnect_and_rehost();
+    djui_panel_do_host(false, true);
+#else
     stop_demo(NULL);
     djui_panel_shutdown();
 
@@ -75,9 +82,14 @@ void sm64nx_offline_start_game(void) {
     fake_lvl_init_from_save_file();
     gChangeLevelTransition = gLevelValues.entryLevel;
     play_transition(WARP_TRANSITION_FADE_INTO_STAR, 0x14, 0x00, 0x00, 0x00);
+#endif
 }
 
 void sm64nx_offline_leave_game(void) {
+#if defined(SM64NX_ENABLE_NETWORK)
+    network_reset_reconnect_and_rehost();
+    network_shutdown(true, false, false, false);
+#else
     smlua_call_event_hooks(HOOK_ON_EXIT);
     djui_panel_shutdown();
 
@@ -94,4 +106,5 @@ void sm64nx_offline_leave_game(void) {
     gDjuiInMainMenu = true;
     djui_panel_main_create(NULL);
     update_menu_level();
+#endif
 }
