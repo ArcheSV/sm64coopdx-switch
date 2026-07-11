@@ -9,7 +9,7 @@
 
 static const char* kDefaultConfig =
     "# SM64CoopDX Switch configuration\n"
-    "# If no enabled_mod entries exist, all discovered local mods are loaded.\n";
+    "# Local mods remain disabled until selected in the Mods menu.\n";
 
 bool sm64nx_ensure_dir(const char* path) {
     if (mkdir(path, 0777) == 0) {

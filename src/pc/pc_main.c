@@ -650,23 +650,12 @@ void* main_game_init(UNUSED void* dummy) {
 #if !defined(__SWITCH__) || defined(SM64NX_ENABLE_MODS)
     mods_init();
     enable_queued_mods();
-#if defined(__SWITCH__)
-    if (mods_get_enabled_count() == 0) {
-        for (u16 i = 0; i < gLocalMods.entryCount; ++i) {
-            gLocalMods.entries[i]->enabled = true;
-        }
-        if (gLocalMods.entryCount != 0) {
-            sm64nx_append_log_line("lua: no explicit mod selection; enabling all local mods");
-        }
-    }
-#endif
 #endif
 #if defined(__SWITCH__) && defined(SM64NX_PC_MAIN_ENABLE_LUA)
     char lua_status[128];
     snprintf(lua_status, sizeof(lua_status), "lua: discovered %u mods", (unsigned int) gLocalMods.entryCount);
     sm64nx_append_log_line(lua_status);
-    mods_activate(&gLocalMods);
-    snprintf(lua_status, sizeof(lua_status), "lua: activating %u mods", (unsigned int) gActiveMods.entryCount);
+    snprintf(lua_status, sizeof(lua_status), "lua: deferring %u selected mods until game start", (unsigned int) mods_get_enabled_count());
     sm64nx_append_log_line(lua_status);
     smlua_init();
     sm64nx_append_log_line(gLuaState != NULL ? "lua: runtime initialized" : "lua: runtime initialization failed");

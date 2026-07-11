@@ -6,6 +6,8 @@
 #include "game/save_file.h"
 #include "pc/configfile.h"
 #include "pc/djui/djui_panel.h"
+#include "pc/lua/smlua.h"
+#include "pc/mods/mods.h"
 #include "pc/utils/misc.h"
 
 extern s16 gChangeLevelTransition;
@@ -51,6 +53,11 @@ void sm64nx_offline_apply_settings(void) {
 void sm64nx_offline_start_game(void) {
     stop_demo(NULL);
     djui_panel_shutdown();
+
+    // Apply the selection made in the host menu. Reinitializing Lua also
+    // clears hooks and level overrides from mods that were just disabled.
+    mods_activate(&gLocalMods);
+    smlua_init();
 
     if (configHostSaveSlot < 1 || configHostSaveSlot > NUM_SAVE_FILES) {
         configHostSaveSlot = 1;
