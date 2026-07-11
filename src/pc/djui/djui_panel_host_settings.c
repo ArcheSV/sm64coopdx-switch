@@ -7,6 +7,9 @@
 #include "pc/utils/misc.h"
 #include "pc/configfile.h"
 #include "djui_inputbox.h"
+#if defined(__SWITCH__)
+#include "sm64nx_offline.h"
+#endif
 
 static unsigned int sKnockbackIndex = 0;
 struct DjuiInputbox* sPlayerAmount = NULL;
@@ -44,6 +47,14 @@ static void djui_panel_host_player_text_change(struct DjuiBase* caller) {
     }
     configAmountOfPlayers = atoi(sPlayerAmount->buffer);
 }
+
+#if defined(__SWITCH__)
+static void djui_panel_host_settings_apply(struct DjuiBase* caller) {
+    sm64nx_offline_apply_settings();
+    configfile_save(configfile_name());
+    djui_panel_menu_back(caller);
+}
+#endif
 
 void djui_panel_host_settings_create(struct DjuiBase* caller) {
     struct DjuiThreePanel* panel = djui_panel_menu_create(DLANG(HOST_SETTINGS, SETTINGS), false);
@@ -95,6 +106,9 @@ void djui_panel_host_settings_create(struct DjuiBase* caller) {
             sPlayerAmount = inputbox1;
         }
 
+#if defined(__SWITCH__)
+        djui_button_create(body, DLANG(HOST, APPLY), DJUI_BUTTON_STYLE_NORMAL, djui_panel_host_settings_apply);
+#endif
         djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
     }
     djui_panel_add(caller, panel, NULL);
