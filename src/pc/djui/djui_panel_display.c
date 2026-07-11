@@ -36,6 +36,9 @@ static void djui_panel_display_frame_limit_text_change(struct DjuiBase* caller) 
     if (frameLimit >= 30 && frameLimit <= 3000) {
         djui_inputbox_set_text_color(inputbox1, textColor->r, textColor->g, textColor->b, textColor->a);
         configFrameLimit = frameLimit;
+#if defined(__SWITCH__)
+        configfile_save(configfile_name());
+#endif
     } else {
         djui_inputbox_set_text_color(inputbox1, 255, 0, 0, 255);
     }
@@ -109,6 +112,9 @@ void djui_panel_display_create(struct DjuiBase* caller) {
             snprintf(frameLimitString, 32, "%d", configFrameLimit);
             djui_inputbox_set_text(inputbox1, frameLimitString);
             djui_interactable_hook_value_change(&inputbox1->base, djui_panel_display_frame_limit_text_change);
+#if defined(__SWITCH__)
+            djui_inputbox_hook_enter_press(inputbox1, (void (*)(struct DjuiInputbox*))djui_panel_display_frame_limit_text_change);
+#endif
             djui_base_set_enabled(&inputbox1->base, configFramerateMode == RRM_MANUAL);
             sFrameLimitInput = inputbox1;
         }

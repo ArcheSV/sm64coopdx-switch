@@ -7,6 +7,9 @@
 #include "pc/pc_main.h"
 #include "game/segment2.h"
 #include "pc/controller/controller_keyboard.h"
+#if defined(__SWITCH__)
+#include "sm64nx_keyboard.h"
+#endif
 
 #define DJUI_INPUTBOX_YOFF (-3)
 #define DJUI_INPUTBOX_MAX_BLINK 50
@@ -337,11 +340,29 @@ void djui_inputbox_on_key_up(UNUSED struct DjuiBase *base, int scancode) {
     }
 }
 
-void djui_inputbox_on_focus_begin(UNUSED struct DjuiBase* base) {
+void djui_inputbox_on_focus_begin(struct DjuiBase* base) {
     gDjuiInputHeldShift   = 0;
     gDjuiInputHeldControl = 0;
     gDjuiInputHeldAlt     = 0;
+#if defined(__SWITCH__)
+    struct DjuiInputbox* inputbox = (struct DjuiInputbox*)base;
+    char* submitted = calloc(inputbox->bufferSize, sizeof(char));
+    bool accepted = submitted != NULL &&
+                    sm64nx_keyboard_show(submitted, inputbox->bufferSize, inputbox->buffer);
+    if (accepted) {
+        djui_inputbox_set_text(inputbox, submitted);
+        djui_inputbox_move_cursor_to_end(inputbox);
+    }
+    free(submitted);
+
+    djui_interactable_set_input_focus(NULL);
+    if (accepted && inputbox->on_enter_press != NULL) {
+        inputbox->on_enter_press(inputbox);
+    }
+#else
+    (void)base;
     gWindowApi->start_text_input();
+#endif
 }
 
 void djui_inputbox_on_focus_end(UNUSED struct DjuiBase* base) {
