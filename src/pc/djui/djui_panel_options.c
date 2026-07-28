@@ -7,7 +7,7 @@
 #include "djui_panel_sound.h"
 #include "djui_panel_misc.h"
 #include "djui_panel_menu.h"
-#if !defined(__SWITCH__)
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DYNOS)
 #include "djui_panel_dynos.h"
 #endif
 #include "pc/network/network.h"
@@ -24,7 +24,7 @@ void djui_panel_options_create(struct DjuiBase* caller) {
     struct DjuiBase* body = djui_three_panel_get_body(panel);
     {
         if (gDjuiInMainMenu) {
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) && !defined(SM64NX_ENABLE_DYNOS)
             djui_button_create(body, DLANG(PAUSE, PLAYER), DJUI_BUTTON_STYLE_NORMAL, djui_panel_player_create);
 #else
             struct DjuiRect* rect1 = djui_rect_container_create(body, 64);

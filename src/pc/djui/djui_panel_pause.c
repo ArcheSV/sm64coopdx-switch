@@ -2,8 +2,10 @@
 #include "djui.h"
 #include "djui_panel.h"
 #include "djui_panel_player.h"
-#if !defined(__SWITCH__)
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DYNOS)
 #include "djui_panel_dynos.h"
+#endif
+#if !defined(__SWITCH__)
 #include "djui_panel_options.h"
 #include "djui_panel_host.h"
 #include "djui_panel_client_server_settings.h"
@@ -83,7 +85,7 @@ void djui_panel_pause_create(struct DjuiBase* caller) {
     struct DjuiThreePanel* panel = djui_panel_menu_create(DLANG(PAUSE, PAUSE_TITLE), false);
     struct DjuiBase* body = djui_three_panel_get_body(panel);
     {
-#if !defined(__SWITCH__)
+#if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DYNOS)
         struct DjuiRect* rect1 = djui_rect_container_create(body, 64);
         {
             djui_button_left_create(&rect1->base, DLANG(PAUSE, PLAYER), DJUI_BUTTON_STYLE_NORMAL, djui_panel_player_create);

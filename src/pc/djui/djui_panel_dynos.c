@@ -41,9 +41,11 @@ static void djui_panel_dynos_destroy(UNUSED struct DjuiBase* caller) {
     gDjuiInPlayerMenu = false;
 }
 
+#if !defined(__SWITCH__)
 static void djui_panel_dynos_open_folder(UNUSED struct DjuiBase* caller) {
     open_folder(fs_get_write_path("/dynos"));
 }
+#endif
 
 static void djui_panel_dynos_add_packs(struct DjuiBase* base) {
     int packCount = dynos_pack_get_count();
@@ -98,10 +100,14 @@ void djui_panel_dynos_create(struct DjuiBase* caller) {
             {
                 struct DjuiButton* button1 = djui_button_left_create(&rect1->base, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
                 struct DjuiButton* button2 = djui_button_right_create(&rect1->base, DLANG(LOBBIES, REFRESH), DJUI_BUTTON_STYLE_NORMAL, djui_panel_dynos_refresh);
+#if !defined(__SWITCH__)
                 struct DjuiButton* button3 = djui_button_create(body, DLANG(DYNOS, OPEN_DYNOS_FOLDER), DJUI_BUTTON_STYLE_NORMAL, djui_panel_dynos_open_folder);
+#endif
                 djui_base_set_size(&button1->base, 0.485f, 45);
                 djui_base_set_size(&button2->base, 0.485f, 45);
+#if !defined(__SWITCH__)
                 djui_base_set_size(&button3->base, 1.0f, 45);
+#endif
             }
         } else {
             djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
