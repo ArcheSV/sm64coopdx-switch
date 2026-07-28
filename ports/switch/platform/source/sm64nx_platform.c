@@ -55,7 +55,8 @@ bool sm64nx_platform_init(Sm64NxPlatformStatus* status) {
     status->config_dir_ready = status->root_ready && sm64nx_ensure_dir(SM64NX_CONFIG_DIR);
     status->save_dir_ready = status->root_ready && sm64nx_ensure_dir(SM64NX_SAVE_DIR);
     status->mods_dir_ready = status->root_ready && sm64nx_ensure_dir(SM64NX_MODS_DIR);
-    status->dynos_dir_ready = status->root_ready && sm64nx_ensure_dir(SM64NX_DYNOS_DIR);
+    status->dynos_dir_ready = status->root_ready && sm64nx_ensure_dir(SM64NX_DYNOS_DIR) &&
+                              sm64nx_ensure_dir(SM64NX_DYNOS_PACKS_DIR);
     status->cache_dir_ready = status->root_ready && sm64nx_ensure_dir(SM64NX_CACHE_DIR);
 
     status->log_write_ok = status->log_dir_ready && sm64nx_append_log_line("platform init");

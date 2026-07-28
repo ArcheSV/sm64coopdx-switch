@@ -60,7 +60,9 @@ SM64NX_STUB(controller_mouse_read_window)
 #if !defined(SM64NX_ENABLE_NETWORK)
 SM64NX_STUB(ban_list_add)
 #endif
+#if !defined(SM64NX_ENABLE_DYNOS)
 SM64NX_STUB(dynos_gfx_init)
+#endif
 
 #if !defined(SM64NX_ENABLE_DJUI)
 SM64NX_STUB(djui_base_destroy)
@@ -226,6 +228,7 @@ char *djui_text_get_uncolored_string(char *dest, size_t length, const char *str)
 }
 #endif
 
+#if !defined(SM64NX_ENABLE_DYNOS)
 SM64NX_STUB(dynos_actor_get_mod_index_and_token)
 SM64NX_STUB(dynos_behavior_get_active_mod_index)
 SM64NX_STUB(dynos_behavior_get_token)
@@ -245,6 +248,7 @@ void *dynos_update_cmd(void *cmd) {
 }
 SM64NX_STUB(dynos_update_gfx)
 SM64NX_STUB(dynos_warp_to_start_level)
+#endif
 
 #if !defined(SM64NX_ENABLE_HMAP)
 SM64NX_STUB(hmap_begin)

@@ -1,5 +1,9 @@
 #include "dynos.cpp.h"
+#if defined(__SWITCH__)
+#include "pc/utils/miniz/miniz.h"
+#else
 #include <zlib.h>
+#endif
 
 extern "C" {
 #include "pc/mods/mod_fs.h"

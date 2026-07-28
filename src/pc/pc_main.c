@@ -644,6 +644,11 @@ void* main_game_init(UNUSED void* dummy) {
 #if !defined(__SWITCH__) || defined(SM64NX_ENABLE_DYNOS)
     dynos_gfx_init();
     enable_queued_dynos_packs();
+#if defined(__SWITCH__)
+    char dynos_status[96];
+    snprintf(dynos_status, sizeof(dynos_status), "dynos: discovered %d packs", dynos_pack_get_count());
+    sm64nx_append_log_line(dynos_status);
+#endif
 #endif
 #if defined(SM64NX_PC_MAIN_ENABLE_NETWORK)
     sync_objects_init_system();

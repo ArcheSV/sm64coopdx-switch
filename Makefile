@@ -548,20 +548,18 @@ ifeq ($(TARGET_SWITCH),1)
     ports/switch/platform/source/sm64nx_gfx.c \
     src/pc/djui/djui_lobby_entry.c \
     src/pc/djui/djui_panel_client_server_settings.c \
-    src/pc/djui/djui_panel_dynos.c \
     ports/switch/platform/source/sm64nx_vanilla_compat.c \
+    ports/switch/platform/source/sm64nx_model_registry.c \
     src/pc/djui/djui_panel_join_lobbies.c \
     src/pc/djui/djui_panel_join_private.c \
     src/pc/djui/djui_panel_rules.c, \
     $(C_FILES))
-  # Keep DynOS packs disabled for now, but use its standalone C++ map backend
-  # for interpolation and Lua/DJUI lookup tables.
+  # Compile the upstream DynOS runtime with the native Switch filesystem,
+  # graphics, input, audio, and networking adapters.
   CPP_FILES := \
     src/pc/mods/mod_fs.cpp \
     src/pc/mods/mod_storage.cpp \
-    data/dynos_cmap.cpp \
-    data/dynos_mgr_builtin_tex.cpp \
-    ports/switch/platform/source/sm64nx_dynos_compat.cpp
+    $(wildcard data/dynos*.cpp)
 endif
 
 #ifeq ($(TARGET_N64),0)
@@ -1058,7 +1056,7 @@ ifeq ($(TARGET_SWITCH),1)
   OBJCOPY := $(CROSS)objcopy
   OBJDUMP := $(CROSS)objdump
   SWITCH_LUA_CFLAGS := -I"$(SWITCH_LUA_ROOT)/src"
-  TARGET_CFLAGS := -D_LANGUAGE_C -D__SWITCH__ -DUSE_GLES=1 -DSM64NX_ENABLE_LUA=1 -DSM64NX_ENABLE_NETWORK=1 -DSM64NX_ENABLE_MODS=1 -DSM64NX_ENABLE_HMAP=1 -DSM64NX_ENABLE_DJUI=1 -DSM64NX_ENABLE_DJUI_HUD=1 $(EXTRA_CFLAGS)
+  TARGET_CFLAGS := -D_LANGUAGE_C -D__SWITCH__ -DUSE_GLES=1 -DSM64NX_ENABLE_LUA=1 -DSM64NX_ENABLE_NETWORK=1 -DSM64NX_ENABLE_MODS=1 -DSM64NX_ENABLE_DYNOS=1 -DSM64NX_ENABLE_HMAP=1 -DSM64NX_ENABLE_DJUI=1 -DSM64NX_ENABLE_DJUI_HUD=1 $(EXTRA_CFLAGS)
   CC_CHECK_CFLAGS := -fsyntax-only -std=gnu11 -Wall -Wextra $(SWITCH_LUA_CFLAGS) $(DEF_INC_CFLAGS) $(TARGET_CFLAGS)
   CFLAGS := $(OPT_FLAGS) -std=gnu11 -ffunction-sections -fdata-sections -fPIE -fno-strict-aliasing -fwrapv $(SWITCH_LUA_CFLAGS) $(DEF_INC_CFLAGS) $(TARGET_CFLAGS)
   CXXFLAGS := $(OPT_FLAGS) -std=gnu++17 -ffunction-sections -fdata-sections -fPIE -fno-strict-aliasing -fwrapv $(SWITCH_LUA_CFLAGS) $(DEF_INC_CFLAGS) $(TARGET_CFLAGS) -fno-rtti

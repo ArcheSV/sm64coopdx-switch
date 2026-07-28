@@ -7,6 +7,10 @@
 
 static bool sNetworkInitialized = false;
 
+// Retained for malformed remote behavior diagnostics when the desktop crash
+// handler is not part of the Switch target.
+char gLastRemoteBhv[256] = "";
+
 bool sm64nx_network_platform_init(void) {
     if (sNetworkInitialized) return true;
 

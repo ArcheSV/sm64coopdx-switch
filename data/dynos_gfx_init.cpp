@@ -94,5 +94,7 @@ void DynOS_Gfx_Init() {
 
     // Scan the user path folder
     SysPath _DynosPacksUserFolder = fstring("%s%s", DYNOS_USER_FOLDER, DYNOS_PACKS_FOLDER);
-    ScanPacksFolder(_DynosPacksUserFolder);
+    if (_DynosPacksUserFolder != _DynosPacksFolder) {
+        ScanPacksFolder(_DynosPacksUserFolder);
+    }
 }
