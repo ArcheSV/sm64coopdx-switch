@@ -495,9 +495,9 @@ u16 smlua_model_util_load(enum ModelExtendedId extId) {
         ? &sModels[extId]
         : &sCustomModels[extId - E_MODEL_MAX];
 
-#if defined(SM64NX_OFFLINE)
-    // Vanilla assets are registered by the Switch model registry as level
-    // scripts load them. Custom DynOS assets are intentionally unavailable.
+#if defined(SM64NX_OFFLINE) && !defined(SM64NX_ENABLE_DYNOS)
+    // Minimal Switch builds only expose models registered while level scripts
+    // load. Full DynOS builds must use the regular loader for custom actors.
     return info->loadedId != UNLOADED_ID ? info->loadedId : MODEL_ERROR_MODEL;
 #else
     u32 id = info->loadedId;
